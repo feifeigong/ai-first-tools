@@ -66,6 +66,15 @@ internal static class ResetNewsPresentationTests
             require(((TextBlock)window.FindName("NoticeTime")).Text.Contains("北京时间"));
             require(!((TextBlock)window.FindName("NoticeExcerpt")).Text.Contains("Lands"));
             window.Close();
+
+            var geminiItem = new ResetNewsItem("2125851902009311306", "Varun 已宣布重置 Gemini 配额",
+                "Resetting Gemini quota for all Antigravity users for Thanksgiving!", "announced",
+                DateTimeOffset.Parse("2026-11-26T07:19:24Z"), "https://x.com/_mohansolo/status/2125851902009311306",
+                SourceLabel: "Varun · Gemini", SourceUrl: "https://x.com/_mohansolo", Channel: "gemini");
+            var geminiWin = new ResetNoticeWindow(geminiItem, () => System.Threading.Tasks.Task.FromResult(false));
+            require(((TextBlock)geminiWin.FindName("NoticeHeading")).Text.Contains("Gemini"));
+            require(((Button)geminiWin.FindName("PauseButton")).Visibility == System.Windows.Visibility.Collapsed);
+            geminiWin.Close();
         });
     }
 }

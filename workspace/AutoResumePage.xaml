@@ -114,8 +114,13 @@
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
           <StackPanel Margin="0,0,18,0">
-            <TextBlock Text="重置日历" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimary}" />
-            <TextBlock Text="关注 Tibo 的重置消息，关掉窗口也会提醒。" FontSize="12" Foreground="{DynamicResource InkMuted}" Margin="0,5,0,0" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="重置监控与日历" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimary}" />
+              <Border x:Name="ResetTrayBadge" Background="{DynamicResource InfoSoft}" BorderBrush="{DynamicResource InfoLine}" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                <TextBlock Text="后台托盘常驻 · 开机自动监听" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoInk}" />
+              </Border>
+            </StackPanel>
+            <TextBlock Text="同时追踪 Codex（Tibo）与 Gemini（Varun Mohan）的官方重置动态，关掉窗口后会驻留系统托盘继续提醒。" FontSize="12" Foreground="{DynamicResource InkMuted}" Margin="0,5,0,0" TextWrapping="Wrap" />
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
             <TextBlock Text="提醒" FontSize="11.5" Foreground="{DynamicResource InkMuted}" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -130,7 +135,48 @@
           </StackPanel>
         </Border>
 
-        <local:ResetCalendarView x:Name="ResetCalendar" Margin="0,20,0,0" />
+        <!-- 双路重置哥实时状态卡片 -->
+        <Grid x:Name="MonitorOverviewGrid" Margin="0,14,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="12" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <Border x:Name="CodexMonitorCard" Grid.Column="0" Background="{DynamicResource SurfaceRaised}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="14,11" Cursor="Hand" MouseLeftButtonUp="CodexCardClick" ToolTip="点击只看 Codex · Tibo 的重置记录">
+            <StackPanel>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <Ellipse Width="8" Height="8" Fill="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,7,0" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="Codex · Tibo" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimary}" />
+                  <TextBlock Text="@thsottiaux" FontSize="11" Foreground="{DynamicResource InkFaint}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <Border x:Name="CodexMonitorBadge" Grid.Column="2" Background="{DynamicResource BadgeNeutralBg}" CornerRadius="5" Padding="7,2">
+                  <TextBlock x:Name="CodexMonitorBadgeText" Text="准备中" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource BadgeNeutralInk}" />
+                </Border>
+              </Grid>
+              <TextBlock x:Name="CodexMonitorLatest" Text="正在读取最近动态…" FontSize="11.5" Foreground="{DynamicResource InkSecondary}" TextTrimming="CharacterEllipsis" Margin="0,7,0,0" />
+            </StackPanel>
+          </Border>
+          <Border x:Name="GeminiMonitorCard" Grid.Column="2" Background="{DynamicResource SurfaceRaised}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="14,11" Cursor="Hand" MouseLeftButtonUp="GeminiCardClick" ToolTip="点击只看 Gemini · Varun Mohan 的重置记录">
+            <StackPanel>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <Ellipse x:Name="GeminiMonitorDot" Width="8" Height="8" Fill="#0891B2" VerticalAlignment="Center" Margin="0,0,7,0" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="Gemini · Varun" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimary}" />
+                  <TextBlock Text="@_mohansolo" FontSize="11" Foreground="{DynamicResource InkFaint}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <Border x:Name="GeminiMonitorBadge" Grid.Column="2" Background="{DynamicResource BadgeNeutralBg}" CornerRadius="5" Padding="7,2">
+                  <TextBlock x:Name="GeminiMonitorBadgeText" Text="准备中" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource BadgeNeutralInk}" />
+                </Border>
+              </Grid>
+              <TextBlock x:Name="GeminiMonitorLatest" Text="正在读取最近动态…" FontSize="11.5" Foreground="{DynamicResource InkSecondary}" TextTrimming="CharacterEllipsis" Margin="0,7,0,0" />
+            </StackPanel>
+          </Border>
+        </Grid>
+
+        <local:ResetCalendarView x:Name="ResetCalendar" Margin="0,18,0,0" />
 
         <Grid Margin="0,12,0,0">
           <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>

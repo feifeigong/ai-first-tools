@@ -46,6 +46,7 @@ public partial class MainWindow : Window
     private bool checkingUpdates;
     private bool restartingForUpdate;
     private AutoResumePage? autoResumePage;
+    private PluginSyncPage? pluginSyncPage;
     private readonly ResetNewsService? resetNews;
     private readonly DispatcherTimer resetTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private bool startingResetMonitor;
@@ -110,7 +111,12 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(() => ToolsList.SelectedIndex = Math.Max(0, tools.ToList().FindIndex(tool => tool.Id == InitialToolId)), DispatcherPriority.Loaded);
             monitor.Start();
             if (!developmentTools && !App.IsDevelopmentPreview) _ = ShowReleaseNotesAfterOpeningAsync();
-            if (resetNews is not null) { resetTimer.Start(); _ = EnsureResetMonitorAsync(); }
+            if (resetNews is not null)
+            {
+                if (!suppressUpdates && !App.IsDevelopmentPreview) ResetMonitorHost.SyncAutostart(resetNews.Snapshot.Enabled);
+                resetTimer.Start();
+                _ = EnsureResetMonitorAsync();
+            }
             if (!suppressUpdates)
             {
                 ReadUpdateReceipt();
@@ -123,7 +129,11 @@ public partial class MainWindow : Window
         Activated += WakeUpdateCheck;
         Activated += async (_, _) =>
         {
-            try { if (!released && !closing && autoResumePage?.IsVisible == true) await autoResumePage.RefreshAsync(); }
+            try
+            {
+                if (!released && !closing && autoResumePage?.IsVisible == true) await autoResumePage.RefreshAsync();
+                if (!released && !closing && pluginSyncPage?.IsVisible == true) await pluginSyncPage.RefreshAsync(silent: true);
+            }
             catch (OperationCanceledException) when (released || closing) { }
         };
         NetworkChange.NetworkAvailabilityChanged += NetworkUpdateCheck;
@@ -181,7 +191,9 @@ public partial class MainWindow : Window
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(() => ResetNewsChanged(value))); return; }
         if (value.Enabled && !resetWasEnabled) lastResetStartAttempt = default;
         resetWasEnabled = value.Enabled;
-        _ = EnsureResetMonitorAsync();
+        if (!suppressUpdates && !App.IsDevelopmentPreview) ResetMonitorHost.SyncAutostart(value.Enabled);
+        if (value.Enabled) _ = EnsureResetMonitorAsync();
+        else if (resetNews is not null) _ = ResetMonitorHost.StopAsync(resetNews.DataDirectory);
     }
 
     private async Task EnsureResetMonitorAsync()
@@ -258,18 +270,34 @@ public partial class MainWindow : Window
         selected = tool;
         ShowStatus("");
         NativeSlot.Visibility = Visibility.Collapsed;
-        if (tool.NativePage == "auto-resume")
+        if (tool.NativePage is "auto-resume" or "plugin-sync")
         {
             host.Use(null);
             HostSlot.Visibility = BlankState.Visibility = LoadingView.Visibility = Visibility.Collapsed;
-            if (autoResumePage is null)
+            if (tool.NativePage == "auto-resume")
             {
-                autoResumePage = resetNews is null ? new AutoResumePage() : new AutoResumePage(resetNews);
-                NativeSlot.Children.Add(autoResumePage);
+                if (pluginSyncPage is not null) pluginSyncPage.Visibility = Visibility.Collapsed;
+                if (autoResumePage is null)
+                {
+                    autoResumePage = resetNews is null ? new AutoResumePage() : new AutoResumePage(resetNews);
+                    NativeSlot.Children.Add(autoResumePage);
+                }
+                autoResumePage.Visibility = Visibility.Visible;
+                NativeSlot.Visibility = Visibility.Visible;
+                tool.Status = "使用中";
+                await autoResumePage.RefreshAsync();
+                return;
             }
+            if (autoResumePage is not null) autoResumePage.Visibility = Visibility.Collapsed;
+            if (pluginSyncPage is null)
+            {
+                pluginSyncPage = new PluginSyncPage();
+                NativeSlot.Children.Add(pluginSyncPage);
+            }
+            pluginSyncPage.Visibility = Visibility.Visible;
             NativeSlot.Visibility = Visibility.Visible;
             tool.Status = "使用中";
-            await autoResumePage.RefreshAsync();
+            await pluginSyncPage.RefreshAsync();
             return;
         }
         BlankIcon.Source = tool.Icon;
@@ -415,6 +443,7 @@ public partial class MainWindow : Window
         if (released) return;
         released = true;
         autoResumePage?.Dispose();
+        pluginSyncPage?.Dispose();
         resetTimer.Stop();
         if (resetNews is not null) { resetNews.Changed -= ResetNewsChanged; resetNews.Dispose(); }
         lifetime.Cancel();
@@ -472,7 +501,20 @@ public partial class MainWindow : Window
                 ForgetSession(entry.Key, session);
             }
             if (restartingForUpdate && preparedUpdate is not null) await UpdateRunner.StartAsync(preparedUpdate);
-            if (resetNews is not null) await ResetMonitorHost.StopAsync(resetNews.DataDirectory);
+            if (resetNews is not null)
+            {
+                if (restartingForUpdate || !resetNews.Snapshot.Enabled)
+                    await ResetMonitorHost.StopAsync(resetNews.DataDirectory);
+                else
+                {
+                    try
+                    {
+                        if (!suppressUpdates && !App.IsDevelopmentPreview) ResetMonitorHost.SyncAutostart(true);
+                        await ResetMonitorHost.EnsureStartedAsync(resetNews);
+                    }
+                    catch (Exception ex) { App.Log(ex); }
+                }
+            }
             allowClose = true;
             Close();
         }

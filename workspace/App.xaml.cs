@@ -28,10 +28,12 @@ public partial class App : Application
         if (args.Args.Contains("--reset-monitor"))
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            try { ThemeManager.Initialize(Path.Combine(UserDataRoot, "tools.json")); }
+            catch (Exception themeError) when (themeError is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException) { Log(themeError); }
             try
             {
                 using var service = new ResetNewsService();
-                Shutdown(await ResetMonitorHost.RunAsync(service, new AutoResumeControl()));
+                Shutdown(await ResetMonitorHost.RunAsync(service, new AutoResumeControl(), enableTray: true));
             }
             catch (Exception exception) { Log(exception); Shutdown(1); }
             return;
@@ -103,6 +105,54 @@ public partial class App : Application
             var fixture = Option(args.Args, "--fixture");
             if (fixture is null) { Shutdown(2); return; }
             Shutdown(await NativeSelfTests.Run(fixture, report));
+            return;
+        }
+        if (args.Args.Contains("--plugin-sync-diag"))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var report = Option(args.Args, "--report");
+            var engine = new PluginSyncEngine();
+            var snap = await engine.ScanAsync();
+            var payload = new
+            {
+                workBuddyDetected = snap.WorkBuddyDetected,
+                nodeDetected = snap.NodeDetected,
+                pythonDetected = snap.PythonDetected,
+                targets = snap.Targets.Select(t => new { t.Id, t.DisplayName, t.Detected, t.Detail }),
+                plugins = snap.Plugins.Select(p => new
+                {
+                    p.Id,
+                    p.DisplayName,
+                    kind = p.Kind.ToString(),
+                    p.CanSync,
+                    authState = p.AuthState.ToString(),
+                    p.AuthSummary,
+                    p.SyncedToCodex,
+                    p.SyncedToAntigravity,
+                    p.SyncedToClaude,
+                    p.CodexLoggedIn,
+                    p.AntigravityLoggedIn,
+                    p.SupportsAntigravity,
+                }),
+            };
+            var json = System.Text.Json.JsonSerializer.Serialize(payload, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            if (report is not null) File.WriteAllText(report, json);
+            else Console.WriteLine(json);
+            Environment.Exit(0);
+            return;
+        }
+        if (args.Args.Contains("--plugin-sync-run"))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var report = Option(args.Args, "--report");
+            var engine = new PluginSyncEngine();
+            var snap = await engine.ScanAsync();
+            foreach (var t in snap.Targets) t.Selected = t.Detected && t.Id is "codex" or "antigravity";
+            var res = await engine.SyncAsync(snap);
+            var json = System.Text.Json.JsonSerializer.Serialize(res, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            if (report is not null) File.WriteAllText(report, json);
+            else Console.WriteLine(json);
+            Environment.Exit(res.Success ? 0 : 1);
             return;
         }
         if (args.Args.Contains("--self-test"))
@@ -185,7 +235,7 @@ public partial class App : Application
         var executable = Option(arguments, "--tool");
         var page = Option(arguments, "--page");
         // Built-in IDs select catalog pages. Only executable paths override a tool.
-        if (executable is "dialog-mover" or "auto-resume")
+        if (executable is "dialog-mover" or "auto-resume" or "plugin-sync")
         {
             page ??= executable;
             executable = null;

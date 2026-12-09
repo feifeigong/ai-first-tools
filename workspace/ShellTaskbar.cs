@@ -25,7 +25,7 @@ internal static class ShellTaskbar
             taskbar.HrInit();
             taskbar.DeleteTab(window);
         }
-        catch (COMException exception) { App.Log(exception); }
+        catch (Exception exception) when (exception is COMException or NotImplementedException or InvalidCastException) { App.Log(exception); }
         finally { if (instance is not null && Marshal.IsComObject(instance)) Marshal.ReleaseComObject(instance); }
     }
 }

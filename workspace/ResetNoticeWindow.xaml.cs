@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace AIFirst.Workspace;
 
@@ -20,16 +21,31 @@ public partial class ResetNoticeWindow : Window
         this.pause = pause;
         originalUrl = item.Url;
         InitializeComponent();
-        NoticeLogo.Source = AutoResumePage.CreateIcon();
+        NoticeLogo.Source = item.IsGemini ? CreateGeminiIcon() : AutoResumePage.CreateIcon();
+        System.Windows.Automation.AutomationProperties.SetName(NoticeLogo, item.IsGemini ? "Gemini" : "Codex");
+        if (item.IsGemini)
+        {
+            NoticeLogoFrame.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "SurfaceRaised");
+            NoticeLogoFrame.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "Line");
+            NoticeLogoFrame.BorderThickness = new Thickness(1);
+        }
         Icon = NoticeLogo.Source;
-        NoticeHeading.Text = item.Kind == "upcoming" ? "Codex 有重置预告" : "Codex 有重置消息";
+        Title = item.IsGemini ? "Gemini / Antigravity 重置消息" : "Codex 重置消息";
+        NoticeHeading.Text = item.IsGemini
+            ? (item.Kind == "upcoming" ? "Gemini / Antigravity 有重置预告" : "Gemini / Antigravity 配额已重置")
+            : (item.Kind == "upcoming" ? "Codex 有重置预告" : "Codex 有重置消息");
         NoticePublished.Text = $"{item.SourceLabel} · 发布于（北京）{ResetNewsPresentation.BeijingStamp(item.PublishedAt)}";
         var chinese = ResetNewsPresentation.From(item);
         NoticeSummary.Text = chinese.Summary;
         NoticeTime.Text = chinese.TimeText;
         NoticeTime.Visibility = chinese.TimeText.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (item.Kind == "announced") NoticeGuidance.Text = "公告不代表你的额度已经到账。关闭自动用卡可以保留卡；自动续跑可以继续开启，等额度恢复后接着做。";
-        if (item.Kind is "banked" or "banked_pending")
+        if (item.IsGemini)
+        {
+            NoticeGuidance.Text = "可在 Antigravity 中核对最新 Gemini 配额余额；这是公开公告发布时间，具体到账以你的账号显示为准。";
+            PauseButton.Visibility = Visibility.Collapsed;
+        }
+        else if (item.Kind == "announced") NoticeGuidance.Text = "公告不代表你的额度已经到账。关闭自动用卡可以保留卡；自动续跑可以继续开启，等额度恢复后接着做。";
+        else if (item.Kind is "banked" or "banked_pending")
         {
             NoticeHeading.Text = "Codex 有重置卡消息";
             NoticeGuidance.Text = item.Kind == "banked_pending"
@@ -57,8 +73,8 @@ public partial class ResetNoticeWindow : Window
             PauseSucceeded = await pause();
             if (PauseSucceeded)
             {
-                NoticeResultCard.Background = new SolidColorBrush(Color.FromRgb(234, 245, 239));
-                NoticeResultText.Foreground = new SolidColorBrush(Color.FromRgb(22, 106, 75));
+                NoticeResultCard.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "BadgeOnBg");
+                NoticeResultText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "BadgeOnInk");
                 NoticeResultText.Text = "自动用卡已关闭。续跑和计时开关保持原样。";
                 PauseButton.Content = "已关闭自动用卡";
                 DismissButton.Content = "完成";
@@ -77,10 +93,39 @@ public partial class ResetNoticeWindow : Window
 
     private void ShowPauseFailure()
     {
-        NoticeResultCard.Background = new SolidColorBrush(Color.FromRgb(255, 245, 228));
-        NoticeResultText.Foreground = new SolidColorBrush(Color.FromRgb(138, 90, 30));
+        NoticeResultCard.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "WarnSoft");
+        NoticeResultText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "WarnInk");
         NoticeResultText.Text = "暂时没有关闭成功，请再试一次。";
         PauseButton.Content = "再试一次";
+    }
+
+    internal static ImageSource CreateGeminiIcon()
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            // Classic 4-point Gemini sparkle silhouette with cyan -> blue -> indigo gradient.
+            var fig = new PathFigure { StartPoint = new Point(32, 6), IsClosed = true, IsFilled = true };
+            fig.Segments.Add(new QuadraticBezierSegment(new Point(35.5, 28.5), new Point(58, 32), true));
+            fig.Segments.Add(new QuadraticBezierSegment(new Point(35.5, 35.5), new Point(32, 58), true));
+            fig.Segments.Add(new QuadraticBezierSegment(new Point(28.5, 35.5), new Point(6, 32), true));
+            fig.Segments.Add(new QuadraticBezierSegment(new Point(28.5, 28.5), new Point(32, 6), true));
+            var geo = new PathGeometry(new[] { fig });
+            geo.Freeze();
+
+            var brush = new LinearGradientBrush(new GradientStopCollection
+            {
+                new(Color.FromRgb(6, 182, 212), 0.0),
+                new(Color.FromRgb(37, 99, 235), 0.55),
+                new(Color.FromRgb(124, 58, 237), 1.0),
+            }, new Point(0, 1), new Point(1, 0));
+            brush.Freeze();
+            dc.DrawGeometry(brush, null, geo);
+        }
+        var rtb = new RenderTargetBitmap(64, 64, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        rtb.Freeze();
+        return rtb;
     }
 
     private void DismissClick(object sender, RoutedEventArgs args) { if (!busy) Close(); }

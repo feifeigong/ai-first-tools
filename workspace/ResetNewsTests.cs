@@ -138,9 +138,10 @@ internal static partial class ResetNewsTests
         check("Bundled public history is instant offline, bounded, read-only and never fresh or alerting", () =>
         {
             using var fixture = new Fixture();
-            var now = DateTimeOffset.Parse("2026-11-03T00:00:00Z");
+            var now = DateTimeOffset.Parse("2026-11-27T04:00:00Z");
             using var service = new ResetNewsService(fixture.DirectoryPath, fixture.Client, () => now, includeBootstrap: true);
-            require(service.Snapshot.Items.Count >= 10 && service.Snapshot.Items.All(item => item.Historical));
+            require(service.Snapshot.Items.Count >= 9 && service.Snapshot.Items.All(item => item.Historical));
+            require(service.Snapshot.Items.Any(item => item.IsGemini) && service.Snapshot.Items.Any(item => !item.IsGemini));
             require(!service.Snapshot.Fresh && service.Snapshot.LastCheckedAt is null && service.Snapshot.LastSuccess is null);
             require(fixture.Handler.Count == 0 && !Directory.Exists(fixture.DirectoryPath));
             require(!service.TryTakeAlert(out _));
@@ -148,6 +149,7 @@ internal static partial class ResetNewsTests
             require(future.Snapshot.Items.Count == 0);
         });
         RunDiscovery(check, require);
+        GeminiResetTests.Run(check, require);
         check("Reset notices default enabled but constructor does not fetch or create files", () =>
         {
             using var fixture = new Fixture();

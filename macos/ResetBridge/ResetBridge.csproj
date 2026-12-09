@@ -17,5 +17,6 @@
     <Compile Include="../../workspace/ResetCalendarModel.cs" Link="Shared/ResetCalendarModel.cs" />
     <Compile Include="../../workspace/ResetNewsTests.cs" Link="Checks/ResetNewsTests.cs" />
     <Compile Include="../../workspace/ResetDiscoveryTests.cs" Link="Checks/ResetDiscoveryTests.cs" />
+    <Compile Include="../../workspace/GeminiResetTests.cs" Link="Checks/GeminiResetTests.cs" />
   </ItemGroup>
 </Project>

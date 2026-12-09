@@ -32,7 +32,7 @@ internal static class ResetPublicCheck
                 AllowAutoRedirect = false,
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
             }) { Timeout = Timeout.InfiniteTimeSpan };
-            using var service = new ResetNewsService(fixture, http, () => DateTimeOffset.UtcNow);
+            using var service = new ResetNewsService(fixture, http, () => DateTimeOffset.UtcNow, includeHistory: true, includeBootstrap: false, enableExtendedSources: true);
             await service.RefreshAsync().ConfigureAwait(false);
             snapshot = service.Snapshot;
         }
@@ -46,11 +46,13 @@ internal static class ResetPublicCheck
             var result = new
             {
                 fresh = snapshot.Fresh,
+                codexFresh = snapshot.CodexFresh,
+                geminiFresh = snapshot.GeminiFresh,
                 partial = snapshot.Partial,
                 status = snapshot.StatusText,
                 @checked = snapshot.LastCheckedAt,
-                verifiedItems = snapshot.Items.Where(item => item.Kind != "uncertain").Select(item => new { id = item.Id, kind = item.Kind, publishedAt = item.PublishedAt, historical = item.Historical }).ToArray(),
-                pendingHistory = snapshot.Items.Where(item => item.Kind == "uncertain").Select(item => new { id = item.Id, publishedAt = item.PublishedAt }).ToArray()
+                verifiedItems = snapshot.Items.Where(item => item.Kind != "uncertain").Select(item => new { id = item.Id, channel = item.Channel, sourceLabel = item.SourceLabel, kind = item.Kind, publishedAt = item.PublishedAt, historical = item.Historical }).ToArray(),
+                pendingHistory = snapshot.Items.Where(item => item.Kind == "uncertain").Select(item => new { id = item.Id, channel = item.Channel, publishedAt = item.PublishedAt }).ToArray()
             };
             await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false)).ConfigureAwait(false);
             File.Move(temporary, report, true);

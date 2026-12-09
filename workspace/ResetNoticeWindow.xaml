@@ -8,7 +8,7 @@
     <StackPanel Margin="24,20,24,22">
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
-        <Border Width="38" Height="38" CornerRadius="9" Background="White" VerticalAlignment="Top" Padding="3">
+        <Border x:Name="NoticeLogoFrame" Width="38" Height="38" CornerRadius="9" Background="White" VerticalAlignment="Top" Padding="4">
           <Image x:Name="NoticeLogo" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Codex" />
         </Border>
         <StackPanel Grid.Column="1" Margin="11,0,0,0">

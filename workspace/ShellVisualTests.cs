@@ -60,6 +60,16 @@ internal static class ShellVisualTests
                 };
                 RenderElement(surface, Path.Combine(directory, dark ? "page-dark.png" : "page-light.png"), 960, 1040);
                 surface.Child = null;
+
+                using var syncPage = new PluginSyncPage();
+                syncPage.RenderSyntheticSnapshot(PluginSyncTests.BuildVisualFixtureSnapshot());
+                var syncSurface = new System.Windows.Controls.Border
+                {
+                    Background = (Brush)Application.Current.Resources["SurfaceCard"],
+                    Child = syncPage
+                };
+                RenderElement(syncSurface, Path.Combine(directory, dark ? "plugin-sync-dark.png" : "plugin-sync-light.png"), 960, 1040);
+                syncSurface.Child = null;
             }
 
             File.WriteAllText(report, JsonSerializer.Serialize(new
@@ -67,7 +77,7 @@ internal static class ShellVisualTests
                 passed = true,
                 synthetic = true,
                 diagnostics,
-                images = new[] { "shell-dark.png", "shell-light.png", "page-dark.png", "page-light.png" },
+                images = new[] { "shell-dark.png", "shell-light.png", "page-dark.png", "page-light.png", "plugin-sync-dark.png", "plugin-sync-light.png" },
                 renderDpi = 96
             }, new JsonSerializerOptions { WriteIndented = true }));
             return 0;

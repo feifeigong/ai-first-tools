@@ -13,12 +13,16 @@ namespace AIFirst.Workspace;
 public partial class ResetCalendarView : UserControl
 {
     private IReadOnlyList<ResetNewsItem> items = Array.Empty<ResetNewsItem>();
+    private IReadOnlyList<ResetCalendarEvent> allEvents = Array.Empty<ResetCalendarEvent>();
     private IReadOnlyList<ResetCalendarEvent> events = Array.Empty<ResetCalendarEvent>();
+    private string channelFilter = "all";
     private DateTime month;
     private DateTime selected;
     private bool initialized;
     private bool selectedByUser;
     private string lastSignature = "";
+    internal event Action? FilterChanged;
+    internal string ActiveChannelFilter => channelFilter;
     internal Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
     internal DateTime SelectedDate => selected;
     internal IReadOnlyList<ResetCalendarEvent> VisibleEvents => events;
@@ -38,12 +42,25 @@ public partial class ResetCalendarView : UserControl
         RefreshTime();
     }
 
+    internal void SetChannelFilter(string filter)
+    {
+        var normalized = filter is "codex" or "gemini" ? filter : "all";
+        if (channelFilter == normalized) return;
+        channelFilter = normalized;
+        lastSignature = "";
+        RefreshTime();
+        FilterChanged?.Invoke();
+    }
+
     internal void RefreshTime()
     {
         var now = Clock();
-        events = ResetCalendarModel.Events(items, now);
+        allEvents = ResetCalendarModel.Events(items, now);
+        events = channelFilter == "all"
+            ? allEvents
+            : allEvents.Where(e => string.Equals(e.Channel, channelFilter, StringComparison.OrdinalIgnoreCase)).ToArray();
         var today = ResetCalendarModel.BeijingDate(now);
-        var signature = today.Ticks + ":" + string.Join("|", events.Select(item => item.ToString()));
+        var signature = today.Ticks + ":" + channelFilter + ":" + string.Join("|", events.Select(item => item.ToString()));
         if (initialized && signature == lastSignature) return;
         lastSignature = signature;
         if (!selectedByUser)
@@ -75,11 +92,15 @@ public partial class ResetCalendarView : UserControl
     private void Paint()
     {
         var today = ResetCalendarModel.BeijingDate(Clock());
+        LegendGeminiDot.Fill = Ink("#0891B2");
+        PaintFilterButtons();
         MonthHeading.Text = month.ToString("yyyy 年 M 月", CultureInfo.InvariantCulture);
         DaysGrid.Children.Clear();
         foreach (var day in ResetCalendarModel.MonthDays(month))
         {
             var records = events.Where(item => item.Date == day).ToArray();
+            var hasCodex = records.Any(r => !r.IsGemini);
+            var hasGemini = records.Any(r => r.IsGemini);
             var record = records.OrderByDescending(item => item.Completed).FirstOrDefault();
             var button = new Button { Style = (Style)FindResource("CalendarDay"), Tag = day };
             var content = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -89,11 +110,24 @@ public partial class ResetCalendarView : UserControl
             if (day.Month != month.Month) number.Foreground = Ink("#64748B");
             else if (day == today || day == selected) number.Foreground = Ink("#0068D9");
             content.Children.Add(number);
-            var marker = Text(record is null ? day == today ? "今天" : "" : record.Completed ? "重置确认" : record.State == "banked" ? "发重置卡" : record.State == "banked-pending" ? "发卡中" : record.State == "uncertain" ? "待核实" : record.State is "upcoming" or "undated" ? "等待重置" : "预计生效", 11);
+
+            var markerLabel = record is null ? (day == today ? "今天" : "")
+                : hasCodex && hasGemini ? "双端更新"
+                : record.Completed ? "重置确认" : record.State == "banked" ? "发重置卡" : record.State == "banked-pending" ? "发卡中" : record.State == "uncertain" ? "待核实" : record.State is "upcoming" or "undated" ? "等待重置" : "预计生效";
+            var marker = Text(markerLabel, 10.5);
             marker.TextAlignment = TextAlignment.Center;
-            marker.Foreground = record is null ? Ink("#0068D9") : Color(record);
-            marker.MinHeight = 16;
+            marker.Foreground = record is null ? Ink("#0068D9") : hasCodex && hasGemini ? Ink("#207A58") : record.IsGemini ? Ink("#0E7490") : Color(record);
+            marker.MinHeight = 14;
             content.Children.Add(marker);
+
+            if (hasCodex || hasGemini)
+            {
+                var dots = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) };
+                if (hasCodex) dots.Children.Add(new System.Windows.Shapes.Ellipse { Width = 5, Height = 5, Fill = Ink("#7252A3"), Margin = new Thickness(1.5, 0, 1.5, 0) });
+                if (hasGemini) dots.Children.Add(new System.Windows.Shapes.Ellipse { Width = 5, Height = 5, Fill = Ink("#0891B2"), Margin = new Thickness(1.5, 0, 1.5, 0) });
+                content.Children.Add(dots);
+            }
+
             button.Content = content;
             if (day == selected) { button.Background = Ink("#EAF3FF"); button.BorderBrush = Ink("#BDD7F5"); }
             else if (day == today) button.BorderBrush = Ink("#5F9DE0");
@@ -114,11 +148,32 @@ public partial class ResetCalendarView : UserControl
         }
         foreach (var record in onDay)
         {
-            var hasOtherCompletion = record.State == "past-preview" && onDay.Any(other => other.Completed);
+            var hasOtherCompletion = record.State == "past-preview" && onDay.Any(other => other.Completed && other.Channel == record.Channel);
             var stack = new StackPanel { Margin = new Thickness(0, 0, 0, onDay.Length > 1 ? 18 : 0) };
+
+            var pillRow = new WrapPanel { Orientation = Orientation.Horizontal };
+            var chBadgeText = Text(record.IsGemini ? "Gemini · Varun" : "Codex · Tibo", 11);
+            chBadgeText.Foreground = Ink(record.IsGemini ? "#0E7490" : "#7252A3");
+            pillRow.Children.Add(new Border
+            {
+                Background = Ink(record.IsGemini ? "#E6F6FA" : "#F1ECF8"),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 6, 0),
+                Child = chBadgeText,
+            });
+
             var badge = Text(hasOtherCompletion ? "同日预告" : record.Badge, 11);
             badge.Foreground = Color(record);
-            stack.Children.Add(new Border { Background = Ink(record.Completed ? "#EAF5EF" : record.State == "banked" ? "#F1ECF8" : record.State == "banked-pending" ? "#FBF0DC" : record.State is "upcoming" or "undated" ? "#EAF3FF" : "#EFF2F6"), CornerRadius = new CornerRadius(5), Padding = new Thickness(8, 3, 8, 3), HorizontalAlignment = HorizontalAlignment.Left, Child = badge });
+            pillRow.Children.Add(new Border
+            {
+                Background = Ink(record.Completed ? "#EAF5EF" : record.State == "banked" ? "#F1ECF8" : record.State == "banked-pending" ? "#FBF0DC" : record.State is "upcoming" or "undated" ? "#EAF3FF" : "#EFF2F6"),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(8, 3, 8, 3),
+                Child = badge,
+            });
+            stack.Children.Add(pillRow);
+
             var heading = Text(hasOtherCompletion ? "同日发布过的预告" : record.Heading, 15);
             heading.FontWeight = FontWeights.SemiBold;
             heading.Margin = new Thickness(0, 12, 0, 6);
@@ -130,7 +185,7 @@ public partial class ResetCalendarView : UserControl
             stack.Children.Add(Text(hasOtherCompletion ? "这一天另有重置确认，可在上方查看；尚未核实是否为同一次重置。" : record.Detail, 12, "#5B6B7E"));
             if (record.Original.Length > 0)
             {
-                var originalLabel = Text("Tibo 原帖（英文原文）", 11, "#7C8795");
+                var originalLabel = Text(record.IsGemini ? "Varun Mohan 原帖（英文原文）" : "Tibo 原帖（英文原文）", 11, "#7C8795");
                 originalLabel.Margin = new Thickness(0, 12, 0, 4);
                 stack.Children.Add(originalLabel);
                 var body = record.Original.Length > 700 ? record.Original[..700].TrimEnd() + "…" : record.Original;
@@ -146,28 +201,57 @@ public partial class ResetCalendarView : UserControl
                 note.Margin = new Thickness(0, 8, 0, 0);
                 stack.Children.Add(note);
             }
-            var link = new Button { Style = (Style)FindResource("CalendarAction"), Content = "查看原帖 ↗", Foreground = Ink("#0068D9"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-10, 5, 0, 0) };
+            var link = new Button { Style = (Style)FindResource("CalendarAction"), Content = "查看原帖 ↗", Foreground = Ink(record.IsGemini ? "#0E7490" : "#0068D9"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-10, 5, 0, 0) };
             link.Click += (_, _) => { if (!ResetNoticeWindow.TryOpenPost(record.Url)) link.Content = "暂时没能打开原帖"; };
             stack.Children.Add(link);
             SelectedEvents.Children.Add(stack);
         }
         RecentEvents.Children.Clear();
-        foreach (var record in events.GroupBy(item => item.Date).Select(day => day.OrderByDescending(item => item.Completed).ThenByDescending(item => item.PublishedAt).First()).Take(4))
+        foreach (var record in events.Take(5))
         {
             var button = new Button { Style = (Style)FindResource("RecentDay"), Tag = record.Date };
             var line = new Grid();
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60) });
             line.ColumnDefinitions.Add(new ColumnDefinition());
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            line.Children.Add(Text(record.Date.ToString("MM · dd", CultureInfo.InvariantCulture), 13, "#5B6B7E"));
-            var label = Text(record.Badge, 12); label.Foreground = Color(record); Grid.SetColumn(label, 1); line.Children.Add(label);
-            var arrow = Text("›", 16, "#7C8795"); Grid.SetColumn(arrow, 2); line.Children.Add(arrow);
+            line.Children.Add(Text(record.Date.ToString("MM · dd", CultureInfo.InvariantCulture), 12.5, "#5B6B7E"));
+            var ch = Text(record.IsGemini ? "Gemini" : "Codex", 11, record.IsGemini ? "#0E7490" : "#7252A3");
+            ch.FontWeight = FontWeights.SemiBold;
+            Grid.SetColumn(ch, 1);
+            line.Children.Add(ch);
+            var label = Text(record.Badge, 12); label.Foreground = Color(record); Grid.SetColumn(label, 2); line.Children.Add(label);
+            var arrow = Text("›", 16, "#7C8795"); Grid.SetColumn(arrow, 3); line.Children.Add(arrow);
             button.Content = line;
             button.Click += (_, _) => SelectDate(record.Date);
             RecentEvents.Children.Add(button);
         }
         if (events.Count == 0) RecentEvents.Children.Add(Text("收到消息后会自动记录在这里。", 12, "#5B6B7E"));
     }
+
+    private void PaintFilterButtons()
+    {
+        var codexCount = allEvents.Count(e => !e.IsGemini);
+        var geminiCount = allEvents.Count(e => e.IsGemini);
+        FilterAllButton.Content = $"全部 ({allEvents.Count})";
+        FilterCodexButton.Content = $"Codex · Tibo ({codexCount})";
+        FilterGeminiButton.Content = $"Gemini · Varun ({geminiCount})";
+
+        StyleFilterButton(FilterAllButton, channelFilter == "all", "#202D3A", "#EFF2F6");
+        StyleFilterButton(FilterCodexButton, channelFilter == "codex", "#7252A3", "#F1ECF8");
+        StyleFilterButton(FilterGeminiButton, channelFilter == "gemini", "#0E7490", "#E6F6FA");
+    }
+
+    private static void StyleFilterButton(Button btn, bool active, string activeInk, string activeBg)
+    {
+        btn.Background = active ? Ink(activeBg) : Brushes.Transparent;
+        btn.Foreground = active ? Ink(activeInk) : Ink("#5B6B7E");
+        btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+    }
+
+    private void FilterAllClick(object sender, RoutedEventArgs args) => SetChannelFilter("all");
+    private void FilterCodexClick(object sender, RoutedEventArgs args) => SetChannelFilter("codex");
+    private void FilterGeminiClick(object sender, RoutedEventArgs args) => SetChannelFilter("gemini");
 
     internal void SelectDate(DateTime day, bool showDetail = true)
     {

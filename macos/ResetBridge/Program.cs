@@ -24,12 +24,12 @@ internal static class Program
     internal static object View(ResetNewsItem item, DateTimeOffset now)
     {
         var view = ResetNewsPresentation.From(item, now);
-        return new { item.Id, item.Kind, item.Url, view.Summary, view.Description, view.TimeText, view.TimeNote,
+        return new { item.Id, item.Kind, item.Channel, item.SourceLabel, item.Url, view.Summary, view.Description, view.TimeText, view.TimeNote,
             item.PublishedAt, publishedLabel = ResetNewsPresentation.BeijingStamp(item.PublishedAt), item.Historical };
     }
     internal static object Snapshot(ResetNewsSnapshot snapshot, DateTimeOffset now, ResetNewsItem? alert = null) => new
     {
-        ok = true, snapshot.Enabled, snapshot.StatusText, snapshot.DetailText, snapshot.Fresh, snapshot.Partial,
+        ok = true, snapshot.Enabled, snapshot.StatusText, snapshot.DetailText, snapshot.Fresh, snapshot.CodexFresh, snapshot.GeminiFresh, snapshot.Partial,
         snapshot.LastCheckedAt, snapshot.LastSuccess, snapshot.NextCheck,
         lastCheckedLabel = snapshot.LastCheckedAt is { } at ? ResetNewsPresentation.BeijingStamp(at) : "尚未更新",
         checkedText = snapshot.LastSuccess is { } success ? $"消息更新于（北京）{ResetNewsPresentation.BeijingStamp(success)}"
@@ -37,7 +37,7 @@ internal static class Program
         today = ResetCalendarModel.BeijingDate(now).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
         events = ResetCalendarModel.Events(snapshot.Items, now).Select(item => new
         {
-            item.Id, date = item.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), item.State,
+            item.Id, item.Channel, item.SourceLabel, date = item.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), item.State,
             item.Badge, item.Heading, item.Detail, item.TimeText, item.Note, item.Url, item.PublishedAt,
             publishedLabel = ResetNewsPresentation.BeijingStamp(item.PublishedAt)
         }),
@@ -103,7 +103,7 @@ internal static class Program
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
             };
             using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-            using var service = new ResetNewsService(directory, http, () => DateTimeOffset.UtcNow, includeBootstrap: true);
+            using var service = new ResetNewsService(directory, http, () => DateTimeOffset.UtcNow, includeHistory: true, includeBootstrap: true, enableExtendedSources: true);
             if (operation == "enabled") await service.SetEnabledAsync(request.RootElement.GetProperty("enabled").GetBoolean());
             if (operation == "refresh")
                 await service.RefreshAsync(request.RootElement.TryGetProperty("manual", out var manual) && manual.GetBoolean());

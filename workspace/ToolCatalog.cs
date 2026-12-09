@@ -29,9 +29,12 @@ internal static class ToolCatalog
             if (entry is null || entry.Executable is null) throw new InvalidDataException("工具包包含无效的工具登记。");
             if (!string.IsNullOrEmpty(entry.NativePage))
             {
-                if (entry.NativePage != "auto-resume" || entry.Id != "auto-resume" || string.IsNullOrWhiteSpace(entry.Name) || entry.Name.Length > 80 || !string.IsNullOrEmpty(entry.Executable) || tools.Any(existing => existing.Id.Equals(entry.Id, StringComparison.OrdinalIgnoreCase)))
+                if ((entry.NativePage != "auto-resume" && entry.NativePage != "plugin-sync") ||
+                    entry.Id != entry.NativePage || string.IsNullOrWhiteSpace(entry.Name) || entry.Name.Length > 80 ||
+                    !string.IsNullOrEmpty(entry.Executable) || tools.Any(existing => existing.Id.Equals(entry.Id, StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidDataException("工具包包含无效的内置页面。");
-                tools.Add(new ToolDefinition { Id = entry.Id, Name = entry.Name, BuiltIn = true, NativePage = entry.NativePage, Icon = AutoResumePage.CreateIcon() });
+                var icon = entry.NativePage == "plugin-sync" ? PluginSyncPage.CreateIcon() : AutoResumePage.CreateIcon();
+                tools.Add(new ToolDefinition { Id = entry.Id, Name = entry.Name, BuiltIn = true, NativePage = entry.NativePage, Icon = icon });
                 continue;
             }
             var tool = new ToolDefinition { Id = entry.Id, Name = entry.Name, BuiltIn = true, EmbeddedStartup = entry.EmbeddedStartup, Executable = Resolve(directory, entry.Executable.Replace("{version}", version)) };

@@ -10,5 +10,10 @@
     "id": "auto-resume",
     "name": "续跑与重置",
     "nativePage": "auto-resume"
+  },
+  {
+    "id": "plugin-sync",
+    "name": "插件互通",
+    "nativePage": "plugin-sync"
   }
 ]

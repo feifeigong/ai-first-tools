@@ -1,5 +1,16 @@
 # 完整开发背景、产品决策与架构
 
+## 2026-12-09：Windows 0.4.10 发布（插件互通与双路重置监控）
+
+本次提交面向 Windows 端发布 `0.4.10`：
+
+- **包含功能**：
+  - Windows **「插件互通」**（`PluginSyncEngine` / `PluginSyncPage`）：扫描本机 WorkBuddy 已装国内生态插件（钉钉、飞书、腾讯会议、腾讯文档、邮件助手、北大法宝、QQ 邮箱等），支持备份与还原、多目标配置同步（Codex / Antigravity / Claude Code）、跨端共用 `mcp-remote` OAuth 并自动将浏览器唤至前台，以及本地 Python 启动器对邮件助手授权码（`.env.local` 热加载）和北大法宝 1 年 Bearer Token（stdlib Streamable HTTP SSE 桥接）的热更新。
+  - **双路重置监控与日历**：在 Codex（Tibo `@thsottiaux`）基础上新增 Gemini / Antigravity（Varun Mohan `@_mohansolo`）监控、顶部视图切换与长推文补全核对。
+- **复用组件**：`dialog-mover/`、`auto-resume/`、`txcript/` 与 `installer/` 自 `v0.4.9` 以来均未修改；Windows `0.4.10` 打包直接复用已发布 `v0.4.9` 便携包（`AI-First-Tools-Portable-0.4.9-win-x64.zip`，`sha256: 5e15d7d64b075861a513cbc642b3b3991c9fc3564b05cd390e32e797f3fc6f24`）中未修改的 `tools/dialog-mover-v0.4`（含未改动的 `AI一手记忆服务.exe`）与 `tools/auto-resume`。
+- **验证边界**：Windows 本机已在 Antigravity 中完成「邮件助手」（QQ 邮箱）与「北大法宝」（1 年 Bearer Token MCP 桥接）端到端实测；其余国内插件（钉钉、飞书、腾讯文档、腾讯会议、QQ 邮箱 Codex 扫码授权等）未在本轮重新逐一真机回归。`macos/ResetBridge` 可零错误、零警告编译通过，Mac 预览安装包未在 Windows 环境下重新构建，仍保持 `0.4.5-macos-preview.33`。
+- **隐私约束**：测试仅使用合成 UUID 与 `@example.com` 等虚构邮箱，不提交任何真实 Token、邮箱授权码、Cookie、聊天记录、数据库或本机个人目录。
+
 ## 2026-11-10：0.4.5 对话搬到 DeepSeek（Windows 与 Mac 一起发布）
 
 本版把 ZCode 可见对话，以及 Codex / ChatGPT 本机工作记录，复制到 DeepSeek 官方桌面端或 DSH 社区版。两边目录分开，来源只读。读不了对话的软件不进侧栏。Windows 在写入真实目录后重新打开对应窗口，让已经打开的列表重新读取；Mac 共用 `dialog-mover/core/zcode.py` 与 `dialog-mover/core/dsh.py`，打开对应软件后查看，本版不在 Mac 上自动重开窗口。

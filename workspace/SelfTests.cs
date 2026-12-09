@@ -60,9 +60,10 @@ internal static class SelfTests
         ResetCalendarTests.Run(Check, Require);
         ResetMonitorTests.Run(Check, Require);
         ReleaseHighlightsTests.Run(Check, Require);
+        PluginSyncTests.Run(Check, Require, root);
         Check("Built-in startup IDs select catalog pages instead of overriding executable paths", () =>
         {
-            foreach (var id in new[] { "dialog-mover", "auto-resume" })
+            foreach (var id in new[] { "dialog-mover", "auto-resume", "plugin-sync" })
             {
                 var selection = App.ResolveToolSelection(new[] { "--tool", id });
                 Require(selection.Executable is null && selection.Page == id);
@@ -157,8 +158,9 @@ internal static class SelfTests
         {
             var version = typeof(App).Assembly.GetName().Version!.ToString(2);
             var loaded = ToolCatalog.Load(AppContext.BaseDirectory, version);
-            Require(loaded.Count == 2 && loaded[0].Id == "dialog-mover" && loaded[0].BuiltIn && loaded[0].Icon is not null);
+            Require(loaded.Count == 3 && loaded[0].Id == "dialog-mover" && loaded[0].BuiltIn && loaded[0].Icon is not null);
             Require(loaded[1].Id == "auto-resume" && loaded[1].NativePage == "auto-resume" && loaded[1].Icon is not null && loaded[1].Executable == "");
+            Require(loaded[2].Id == "plugin-sync" && loaded[2].NativePage == "plugin-sync" && loaded[2].Icon is not null && loaded[2].Executable == "");
             Require(loaded[0].Executable == Path.Combine(AppContext.BaseDirectory, "tools", "dialog-mover-v" + version, "对话搬家.exe"));
         });
         var catalogRoot = Path.Combine(root, "catalog");

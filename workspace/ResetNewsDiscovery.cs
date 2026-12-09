@@ -12,7 +12,7 @@ namespace AIFirst.Workspace;
 
 internal sealed partial class ResetNewsService
 {
-    private const int DiscoveryRevision = 5;
+    private const int DiscoveryRevision = 7;
     private sealed record Scan(List<ResetNewsItem> Items, bool Partial, List<Candidate> Queue,
         Dictionary<string, DateTimeOffset> Checked, int Offset, string? From, DateTimeOffset? NextPage,
         Dictionary<string, DateTimeOffset> RetryAfter, DateTimeOffset? HeadCheckedAt, bool SourcePartial, bool VerificationFailed);
@@ -126,22 +126,7 @@ internal sealed partial class ResetNewsService
         var candidates = queue.Values.Concat(feed.Candidates).GroupBy(item => item.Id)
             .ToDictionary(group => group.Key, group => group.OrderBy(item => item.Historical).ThenByDescending(item => item.Text.Length).First());
         var verified = new ConcurrentDictionary<string, Lazy<Task<Verified>>>();
-        Task<Verified> Verify(string id) => verified.GetOrAdd(id, key => new Lazy<Task<Verified>>(async () =>
-        {
-            var uri = new Uri("https://publish.x.com/oembed?url=" + Uri.EscapeDataString(PostUrl(key)) + "&omit_script=true&hide_thread=true");
-            var result = ParseEmbedCore(await ReadJsonAsync(uri, cancellation).ConfigureAwait(false), key, true);
-            // The history API's text is sometimes an editorial summary, not a
-            // transcript. Use it only to discover IDs. Classification and context
-            // still come exclusively from the independently verified X original.
-            if (candidates.TryGetValue(key, out var candidate) && !candidate.DiscoveryOnly && candidate.Text.Length > 0)
-            {
-                var official = Normalize(result.Text);
-                var discovery = Normalize(candidate.Text);
-                if (result.Complete ? official != discovery : !discovery.StartsWith(official.TrimEnd('…').TrimEnd(), StringComparison.Ordinal))
-                    throw new System.IO.InvalidDataException();
-            }
-            return result;
-        }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+        Task<Verified> Verify(string id) => VerifyForHandle(id, "thsottiaux", verified, candidates, cancellation);
 
         // Returns (quotedSomeoneElse, TiboParentId). Quoting another account is an ordinary
         // thing for Tibo to do; the caller decides whether that leaves the post unreadable.
@@ -206,24 +191,25 @@ internal sealed partial class ResetNewsService
                 if (IdTime(parent) >= candidate.At) throw new System.IO.InvalidDataException();
                 var context = await Resolve(candidates.TryGetValue(parent, out var known) ? known : new(parent, "", IdTime(parent), null, candidate.Historical), depth + 1).ConfigureAwait(false);
                 if (context is null || context.Kind == "uncertain") return null;
-                group = context.Group;
+                var declaresOwnNewReset = kind == "upcoming" && Regex.IsMatch(text, @"\b(?:reset\w*\s+again|another\s+reset|one\s+more\s+reset|global\s+reset)\b", RegexOptions.IgnoreCase);
+                group = declaresOwnNewReset ? candidate.Id : context.Group;
                 if (CompletionOnly(text)) kind = context.Kind is "banked" or "banked_pending" ? "banked" : "announced";
                 else if (kind is null && context.Kind is "upcoming" or "banked" or "banked_pending" or "announced" && (TimingReply(text)
                     || Regex.IsMatch(text, @"\b(?:global\s+)?reset\s+by\s+EOD\b", RegexOptions.IgnoreCase)))
                     kind = context.Kind == "announced" ? "upcoming" : context.Kind;
-                text = context.Text + "\n\n" + text;
+                if (!declaresOwnNewReset) text = context.Text + "\n\n" + text;
             }
             // An unfamiliar language or phrase remains unresolved even if a feed labels it
             // reset-related. Preserve the verified context without inventing a completion.
             // A reply to another account is ordinary conversation, not a reset claim: keep it
             // out of the pending list instead of retrying it forever.
-            if (kind is null && candidate.RelatedHint && !foreignContext)
+            if (kind is null && candidate.RelatedHint && !foreignContext && !IsPromoOrNoise(text))
                 return new("uncertain", text, candidate.Id);
             return kind is null ? null : new(kind, text, group);
         }
 
         bool Needs(Candidate candidate) => candidate.RelatedHint || candidate.Text.Length == 0
-            || candidate.DiscoveryOnly && Regex.IsMatch(candidate.Text, @"\b(?:resets?|quota|limits?)\b", RegexOptions.IgnoreCase)
+            || candidate.DiscoveryOnly && Regex.IsMatch(candidate.Text, @"\b(?:reset\w*|quota|limits?|propagat\w*)\b", RegexOptions.IgnoreCase)
             || Classify(candidate.Text) is not null || CompletionOnly(candidate.Text) || TimingReply(candidate.Text)
             || (candidate.Parent is { } parent && TimingReply(candidate.Text) && (!candidates.TryGetValue(parent, out var context) || Classify(context.Text) is not null));
         var items = new ConcurrentBag<ResetNewsItem>();
@@ -276,5 +262,152 @@ internal sealed partial class ResetNewsService
         return new(items.ToList(), partial != 0 || sourcePartial || retryAfter.Count > 0, queue.Values.OrderByDescending(item => item.At).Take(300).ToList(),
             checkedAt.OrderByDescending(pair => pair.Value).Take(500).ToDictionary(pair => pair.Key, pair => pair.Value), offset, from, nextPage,
             retryAfter.OrderByDescending(pair => pair.Value).Take(500).ToDictionary(pair => pair.Key, pair => pair.Value), headChecked, sourcePartial, recentFailed != 0);
+    }
+
+    private Task<Verified> VerifyForHandle(string id, string handle, ConcurrentDictionary<string, Lazy<Task<Verified>>> cache,
+        IReadOnlyDictionary<string, Candidate>? candidates, CancellationToken cancellation) => cache.GetOrAdd(handle + ":" + id, _ => new Lazy<Task<Verified>>(async () =>
+    {
+        var uri = new Uri("https://publish.x.com/oembed?url=" + Uri.EscapeDataString(PostUrl(id, handle)) + "&omit_script=true&hide_thread=true");
+        var result = ParseEmbedCore(await ReadJsonAsync(uri, cancellation).ConfigureAwait(false), id, true, handle);
+        if (candidates is not null && candidates.TryGetValue(id, out var candidate) && !candidate.DiscoveryOnly && candidate.Text.Length > 0)
+        {
+            var official = Normalize(result.Text);
+            var discovery = Normalize(candidate.Text);
+            if (result.Complete ? official != discovery : !discovery.StartsWith(official.TrimEnd('…').TrimEnd(), StringComparison.Ordinal))
+                throw new System.IO.InvalidDataException();
+        }
+        if (enableExtendedSources && !result.Complete && result.Text.Length > 0)
+        {
+            var full = await TryFetchFxTwitterFullTextAsync(id, handle, result.Text, cancellation).ConfigureAwait(false);
+            if (full is not null) result = full;
+        }
+        return result;
+    }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+
+    private async Task<Verified?> TryFetchFxTwitterFullTextAsync(string id, string handle, string oembedText, CancellationToken cancellation)
+    {
+        try
+        {
+            var uri = new Uri($"https://api.fxtwitter.com/{handle}/status/{id}");
+            var raw = await ReadJsonAsync(uri, cancellation).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(raw, new JsonDocumentOptions { MaxDepth = 24 });
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("code", out var codeEl) || codeEl.GetInt32() != 200) return null;
+            if (!root.TryGetProperty("tweet", out var tw) || tw.ValueKind != JsonValueKind.Object) return null;
+            if (!string.Equals(String(tw, "id"), id, StringComparison.Ordinal)) return null;
+            var screenName = String(tw.GetProperty("author"), "screen_name");
+            if (!string.Equals(screenName, handle, StringComparison.OrdinalIgnoreCase)) return null;
+            var at = Time(String(tw, "created_at"));
+            if (Math.Abs((IdTime(id) - at).TotalMinutes) > 5) return null;
+            var fullText = Regex.Replace(String(tw, "text").Replace("\r\n", "\n"), @"[ \t]+", " ").Trim();
+            if (fullText.Length == 0 || fullText.Length > 12000) return null;
+
+            var officialPrefix = Normalize(oembedText).TrimEnd('…', '.', ' ').Trim();
+            var checkLen = Math.Min(30, officialPrefix.Length);
+            if (checkLen >= 10 && !Normalize(fullText).StartsWith(officialPrefix[..checkLen], StringComparison.Ordinal))
+                return null;
+
+            return new Verified(id, fullText, Complete: !IncompleteOriginal(fullText));
+        }
+        catch (Exception ex) when (VerificationFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    private static bool IsPromoOrNoise(string text)
+    {
+        var norm = Normalize(text).Trim();
+        if (norm.Length == 0) return true;
+        return Regex.IsMatch(norm, @"^(?:sign\s+up\s+for|get\s+started|check\s+out)\b", RegexOptions.IgnoreCase)
+            && !Regex.IsMatch(norm, @"\b(?:reset\w*|quota|limits?|banked|done|propagat\w*|fait)\b", RegexOptions.IgnoreCase);
+    }
+
+    private async Task<(List<ResetNewsItem> Items, bool Ok, DateTimeOffset? SyndChecked)> ScanGeminiSafeAsync(
+        Saved saved, DateTimeOffset now, CancellationToken cancellation)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var discoveredAnySource = false;
+        var syndChecked = saved.GeminiSyndicationCheckedAt;
+
+        // 1. Primary public JSON endpoint (geminireset.app/api/v1/latest)
+        try
+        {
+            var latestRaw = await ReadJsonAsync(new Uri(GeminiLatestUrl), cancellation).ConfigureAwait(false);
+            discoveredAnySource = true;
+            using var doc = JsonDocument.Parse(latestRaw, new JsonDocumentOptions { MaxDepth = 16 });
+            if (doc.RootElement.TryGetProperty("latest", out var latest) && latest.ValueKind == JsonValueKind.Object)
+            {
+                var id = latest.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+                var src = latest.TryGetProperty("source", out var srcEl) && srcEl.ValueKind == JsonValueKind.String ? srcEl.GetString() : null;
+                if (id is not null && Regex.IsMatch(id, @"^[1-9][0-9]{14,19}$") && (src is null || PostAddress(src, id, "_mohansolo")))
+                    ids.Add(id);
+            }
+        }
+        catch (Exception ex) when (VerificationFailure(ex)) { }
+
+        // 2. Public HTML trackers (geminireset.app/ & geminireset.org/)
+        foreach (var pageUrl in new[] { GeminiAppUrl, GeminiOrgUrl })
+        {
+            try
+            {
+                var html = await ReadTextAsync(new Uri(pageUrl), "text/html,application/xhtml+xml", cancellation).ConfigureAwait(false);
+                discoveredAnySource = true;
+                foreach (Match m in Regex.Matches(html, @"x\.com/_mohansolo/status/([1-9][0-9]{14,19})", RegexOptions.IgnoreCase))
+                    ids.Add(m.Groups[1].Value);
+            }
+            catch (Exception ex) when (VerificationFailure(ex)) { }
+        }
+
+        // 3. Low-frequency direct X syndication timeline (at most once per 10 min; tolerates 429 silently)
+        if (syndChecked is null || now - syndChecked >= TimeSpan.FromMinutes(10))
+        {
+            syndChecked = now;
+            try
+            {
+                var html = await ReadTextAsync(new Uri(GeminiSyndicationUrl), "text/html,application/xhtml+xml", cancellation).ConfigureAwait(false);
+                discoveredAnySource = true;
+                foreach (Match m in Regex.Matches(html, @"""id_str""\s*:\s*""([1-9][0-9]{14,19})"""))
+                    ids.Add(m.Groups[1].Value);
+            }
+            catch (Exception ex) when (VerificationFailure(ex)) { }
+        }
+
+        // Include any existing recent Gemini items to avoid dropping verified items on source rotation
+        foreach (var existing in saved.Items.Where(i => i.IsGemini && now - i.PublishedAt <= TimeSpan.FromDays(30)))
+            ids.Add(existing.Id);
+
+        if (!discoveredAnySource) return (new List<ResetNewsItem>(), false, syndChecked);
+
+        var recentIds = ids
+            .Where(id => { try { var at = IdTime(id); return at <= now.AddMinutes(2) && now - at <= TimeSpan.FromDays(30); } catch { return false; } })
+            .OrderByDescending(IdTime)
+            .Take(15)
+            .ToArray();
+
+        var verified = new ConcurrentDictionary<string, Lazy<Task<Verified>>>();
+        var results = new ConcurrentBag<ResetNewsItem>();
+        using var gate = new SemaphoreSlim(3);
+        await Task.WhenAll(recentIds.Select(async id =>
+        {
+            await gate.WaitAsync(cancellation).ConfigureAwait(false);
+            try
+            {
+                var post = await VerifyForHandle(id, "_mohansolo", verified, null, cancellation).ConfigureAwait(false);
+                if (!post.Complete) return;
+                var kind = ClassifyGemini(post.Text);
+                if (kind is null) return;
+                var at = IdTime(id);
+                var summary = kind == "upcoming" ? "Varun 发布了 Gemini 配额重置预告" : "Varun 已宣布重置 Gemini 配额";
+                results.Add(new ResetNewsItem(
+                    id, summary, post.Text, kind, at, PostUrl(id, "_mohansolo"),
+                    SourceLabel: "Varun · Gemini", SourceUrl: "https://x.com/_mohansolo",
+                    GroupId: id, Historical: now - at > TimeSpan.FromHours(24), Channel: "gemini"));
+            }
+            catch (Exception ex) when (VerificationFailure(ex)) { }
+            finally { gate.Release(); }
+        })).ConfigureAwait(false);
+
+        return (results.ToList(), true, syndChecked);
     }
 }

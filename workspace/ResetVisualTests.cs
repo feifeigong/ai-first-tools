@@ -61,10 +61,14 @@ internal static class ResetVisualTests
                 new ResetNewsItem("synthetic-context-needed", "待核实", "Done", "uncertain", new DateTimeOffset(2026, 10, 18, 5, 12, 0, TimeSpan.FromHours(8)), "https://x.com/thsottiaux/status/1000000000000000008"),
                 new ResetNewsItem("synthetic-banked-pending", "Tibo 说重置卡已启用，正在到账",
                     "We shipped some good updates to dots today and the banked reset has been activated and should land in everyones accounts sometime soon!",
-                    "banked_pending", new DateTimeOffset(2026, 10, 22, 9, 30, 0, TimeSpan.FromHours(8)), "https://x.com/thsottiaux/status/1000000000000000012")
+                    "banked_pending", new DateTimeOffset(2026, 10, 22, 9, 30, 0, TimeSpan.FromHours(8)), "https://x.com/thsottiaux/status/1000000000000000012"),
+                new ResetNewsItem("synthetic-gemini-1", "Varun 已宣布重置 Gemini 配额（感恩节全员重置）",
+                    "Resetting Gemini quota for all Antigravity users for Thanksgiving! We are very thankful for all of our users.",
+                    "announced", new DateTimeOffset(2026, 10, 23, 15, 19, 0, TimeSpan.FromHours(8)), "https://x.com/_mohansolo/status/1000000000000000013",
+                    SourceLabel: "Varun · Gemini", SourceUrl: "https://x.com/_mohansolo", Channel: "gemini")
             };
-            var snapshot = new ResetNewsSnapshot(true, "正在留意 Tibo 的重置消息", "有新消息时会弹窗提醒，是否自动用卡由你决定。",
-                now, new[] { item }.Concat(older).ToArray(), true, now, now.AddMinutes(5));
+            var snapshot = new ResetNewsSnapshot(true, "正在留意 Tibo（Codex）与 Varun（Gemini）的重置消息", "有新消息时会弹窗提醒；Codex 是否自动用卡由你决定。",
+                now, new[] { item }.Concat(older).ToArray(), true, now, now.AddMinutes(2), CodexFresh: true, GeminiFresh: true);
             using var handler = new RejectNetworkHandler();
             using var http = new HttpClient(handler);
             // This fresh child is the only state directory the fixture service can inspect.
@@ -126,16 +130,21 @@ internal static class ResetVisualTests
             }
 
             var pauseCalls = 0;
-            var notice = new ResetNoticeWindow(item, () => { pauseCalls++; return Task.FromResult(true); });
-            var content = (FrameworkElement)notice.Content;
-            notice.Content = null;
-            var noticeSurface = new Border { Background = Brushes.White, Child = content };
-            noticeSurface.Measure(new Size(520, double.PositiveInfinity));
-            var noticeHeight = Math.Ceiling(noticeSurface.DesiredSize.Height);
-            RenderElement(noticeSurface, Path.Combine(directory, "notice.png"), 520, noticeHeight);
-            noticeSurface.Child = null;
-            notice.Content = content;
-            notice.Close();
+            void RenderNotice(ResetNewsItem noticeItem, string filename)
+            {
+                var notice = new ResetNoticeWindow(noticeItem, () => { pauseCalls++; return Task.FromResult(true); });
+                var content = (FrameworkElement)notice.Content;
+                notice.Content = null;
+                var noticeSurface = new Border { Background = Brushes.White, Child = content };
+                noticeSurface.Measure(new Size(520, double.PositiveInfinity));
+                var noticeHeight = Math.Ceiling(noticeSurface.DesiredSize.Height);
+                RenderElement(noticeSurface, Path.Combine(directory, filename), 520, noticeHeight);
+                noticeSurface.Child = null;
+                notice.Content = content;
+                notice.Close();
+            }
+            RenderNotice(item, "notice.png");
+            RenderNotice(older.Single(o => o.IsGemini), "notice-gemini.png");
 
             if (handler.Requests != 0 || pauseCalls != 0 || control.Calls.Any(action => action != "status"))
                 throw new InvalidOperationException("Visual rendering attempted a non-read-only operation.");
@@ -147,7 +156,7 @@ internal static class ResetVisualTests
                 pauseRequests = pauseCalls,
                 compactCanScroll,
                 horizontalOverflow = false,
-                images = new[] { "page.png", "page-compact.png", "page-offline.png", "calendar.png", "calendar-latest-forecast.png", "calendar-completed.png", "calendar-banked.png", "calendar-banked-pending.png", "calendar-unconfirmed.png", "calendar-upcoming.png", "calendar-empty.png", "calendar-weekend-completed.png", "calendar-today-preview.png", "notice.png" },
+                images = new[] { "page.png", "page-compact.png", "page-offline.png", "calendar.png", "calendar-latest-forecast.png", "calendar-completed.png", "calendar-banked.png", "calendar-banked-pending.png", "calendar-unconfirmed.png", "calendar-upcoming.png", "calendar-empty.png", "calendar-weekend-completed.png", "calendar-today-preview.png", "notice.png", "notice-gemini.png" },
                 renderDpi = 96
             }, new JsonSerializerOptions { WriteIndented = true }));
             return 0;

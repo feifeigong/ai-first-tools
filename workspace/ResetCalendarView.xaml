@@ -30,6 +30,15 @@
       <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
 
       <StackPanel x:Name="MonthPanel">
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+          <Border Background="{DynamicResource SurfaceSunken}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="3">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="FilterAllButton" Style="{StaticResource CalendarAction}" Content="全部" Padding="10,4" Click="FilterAllClick" />
+              <Button x:Name="FilterCodexButton" Style="{StaticResource CalendarAction}" Content="Codex · Tibo" Padding="10,4" Click="FilterCodexClick" />
+              <Button x:Name="FilterGeminiButton" Style="{StaticResource CalendarAction}" Content="Gemini · Varun" Padding="10,4" Click="FilterGeminiClick" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
         <DockPanel Margin="0,0,0,10" LastChildFill="True">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="10,0,0,0">
             <Button Style="{StaticResource CalendarAction}" Click="PreviousMonthClick" AutomationProperties.Name="上一个月" ToolTip="上一个月"><Path Data="M7,1.5 L2.5,6 L7,10.5" Stroke="{DynamicResource InkSecondary}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="13" Height="13" Stretch="Uniform" /></Button>
@@ -47,11 +56,11 @@
         </UniformGrid>
         <UniformGrid x:Name="DaysGrid" Columns="7" Rows="6" KeyboardNavigation.DirectionalNavigation="Contained" AutomationProperties.Name="重置消息月历" />
         <WrapPanel Margin="3,12,0,0">
-          <StackPanel Orientation="Horizontal" Margin="0,0,14,0"><Ellipse Width="5" Height="5" Fill="{DynamicResource SuccessInk}" Margin="0,0,5,0" /><TextBlock Text="重置确认" FontSize="10.5" Foreground="{DynamicResource InkMuted}" /></StackPanel>
-          <StackPanel Orientation="Horizontal" Margin="0,0,14,0"><Ellipse Width="5" Height="5" Fill="{DynamicResource Accent}" Margin="0,0,5,0" /><TextBlock Text="等待重置" FontSize="10.5" Foreground="{DynamicResource InkMuted}" /></StackPanel>
-          <StackPanel Orientation="Horizontal" Margin="0,0,14,0"><Ellipse Width="5" Height="5" Fill="{DynamicResource InfoInk}" Margin="0,0,5,0" /><TextBlock Text="发放重置卡" FontSize="10.5" Foreground="{DynamicResource InkMuted}" /></StackPanel>
-          <StackPanel Orientation="Horizontal" Margin="0,0,14,0"><Ellipse Width="5" Height="5" Fill="{DynamicResource WarnInk}" Margin="0,0,5,0" /><TextBlock Text="重置卡待发放" FontSize="10.5" Foreground="{DynamicResource InkMuted}" /></StackPanel>
-          <StackPanel Orientation="Horizontal"><Ellipse Width="5" Height="5" Fill="{DynamicResource InkFaint}" Margin="0,0,5,0" /><TextBlock Text="预计生效 / 待核实" FontSize="10.5" Foreground="{DynamicResource InkMuted}" /></StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,14,4"><Ellipse Width="6" Height="6" Fill="{DynamicResource Accent}" Margin="0,0,5,0" /><TextBlock Text="Codex (Tibo)" FontSize="10.5" Foreground="{DynamicResource InkMuted}" /></StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,14,4"><Ellipse x:Name="LegendGeminiDot" Width="6" Height="6" Fill="#0891B2" Margin="0,0,5,0" /><TextBlock Text="Gemini (Varun)" FontSize="10.5" Foreground="{DynamicResource InkMuted}" /></StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,14,4"><Ellipse Width="5" Height="5" Fill="{DynamicResource SuccessInk}" Margin="0,0,5,0" /><TextBlock Text="重置确认" FontSize="10.5" Foreground="{DynamicResource InkMuted}" /></StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,14,4"><Ellipse Width="5" Height="5" Fill="{DynamicResource InfoInk}" Margin="0,0,5,0" /><TextBlock Text="发放重置卡" FontSize="10.5" Foreground="{DynamicResource InkMuted}" /></StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,14,4"><Ellipse Width="5" Height="5" Fill="{DynamicResource WarnInk}" Margin="0,0,5,0" /><TextBlock Text="等待 / 预告" FontSize="10.5" Foreground="{DynamicResource InkMuted}" /></StackPanel>
         </WrapPanel>
       </StackPanel>
 

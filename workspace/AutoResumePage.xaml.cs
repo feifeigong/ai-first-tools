@@ -32,6 +32,7 @@ public partial class AutoResumePage : UserControl, IDisposable
         InitializeComponent();
         CodexLogo.Source = CreateIcon();
         ResetCalendar.Clock = () => ResetClock();
+        ResetCalendar.FilterChanged += UpdateMonitorCardsHighlight;
         if (resetNews is not null)
         {
             resetNews.Changed += ResetNewsChanged;
@@ -50,6 +51,7 @@ public partial class AutoResumePage : UserControl, IDisposable
     {
         if (disposed || !Dispatcher.CheckAccess()) return;
         ResetCalendar.RepaintForTheme();
+        if (resetNews is not null) PaintMonitorCards(resetNews.Snapshot);
     }
 
     internal static ImageSource CreateIcon()
@@ -74,12 +76,75 @@ public partial class AutoResumePage : UserControl, IDisposable
     {
         ResetEnabledSwitch.IsChecked = value.Enabled;
         ResetEnabledSwitch.IsEnabled = ResetRefreshButton.IsEnabled = resetNews is not null && !resetBusy;
+        ResetTrayBadge.Visibility = value.Enabled ? Visibility.Visible : Visibility.Collapsed;
         ResetStatusText.Text = value.StatusText;
         ResetDetailText.Text = value.DetailText;
         ResetStatusCard.Visibility = value.Enabled && value.Fresh && !value.Partial && value.Items.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         ResetCheckedText.Text = value.LastSuccess is { } success ? $"消息更新于（北京）{ResetNewsPresentation.BeijingStamp(success)}"
             : value.LastCheckedAt is { } checkedAt ? $"最近尝试（北京）{ResetNewsPresentation.BeijingStamp(checkedAt)}" : "尚未检查";
+        PaintMonitorCards(value);
         ResetCalendar.SetItems(value.Items);
+    }
+
+    private void PaintMonitorCards(ResetNewsSnapshot value)
+    {
+        GeminiMonitorDot.Fill = ThemePalette.Ink("#0891B2");
+        var codexItems = value.Items.Where(i => !i.IsGemini).OrderByDescending(i => i.PublishedAt).ToList();
+        var geminiItems = value.Items.Where(i => i.IsGemini).OrderByDescending(i => i.PublishedAt).ToList();
+
+        var codexOn = value.Enabled && (value.CodexFresh || (value.Fresh && !value.GeminiFresh));
+        SetMonitorBadge(CodexMonitorBadge, CodexMonitorBadgeText, value.Enabled, codexOn);
+        CodexMonitorLatest.Text = codexItems.Count > 0
+            ? $"最近：{ResetNewsPresentation.BeijingStamp(codexItems[0].PublishedAt)} · {ResetCalendarModel.Events(new[] { codexItems[0] }, ResetClock()).FirstOrDefault()?.Badge ?? codexItems[0].Summary}"
+            : "暂无记录，等待抓取最新消息";
+
+        var geminiOn = value.Enabled && value.GeminiFresh;
+        SetMonitorBadge(GeminiMonitorBadge, GeminiMonitorBadgeText, value.Enabled, geminiOn);
+        GeminiMonitorLatest.Text = geminiItems.Count > 0
+            ? $"最近：{ResetNewsPresentation.BeijingStamp(geminiItems[0].PublishedAt)} · {ResetNewsPresentation.From(geminiItems[0], ResetClock()).Summary}"
+            : "暂无记录，等待抓取最新消息";
+
+        UpdateMonitorCardsHighlight();
+    }
+
+    private static void SetMonitorBadge(Border badge, TextBlock text, bool enabled, bool fresh)
+    {
+        if (!enabled)
+        {
+            badge.SetResourceReference(Border.BackgroundProperty, "BadgeNeutralBg");
+            text.SetResourceReference(TextBlock.ForegroundProperty, "BadgeNeutralInk");
+            text.Text = "已关闭";
+        }
+        else if (fresh)
+        {
+            badge.SetResourceReference(Border.BackgroundProperty, "BadgeOnBg");
+            text.SetResourceReference(TextBlock.ForegroundProperty, "BadgeOnInk");
+            text.Text = "监听中";
+        }
+        else
+        {
+            badge.SetResourceReference(Border.BackgroundProperty, "BadgeBusyBg");
+            text.SetResourceReference(TextBlock.ForegroundProperty, "BadgeBusyInk");
+            text.Text = "重试中";
+        }
+    }
+
+    private void UpdateMonitorCardsHighlight()
+    {
+        var filter = ResetCalendar.ActiveChannelFilter;
+        CodexMonitorCard.SetResourceReference(Border.BorderBrushProperty, filter == "codex" ? "Accent" : "Line");
+        if (filter == "gemini") GeminiMonitorCard.BorderBrush = ThemePalette.Ink("#0891B2");
+        else GeminiMonitorCard.SetResourceReference(Border.BorderBrushProperty, "Line");
+    }
+
+    private void CodexCardClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        ResetCalendar.SetChannelFilter(ResetCalendar.ActiveChannelFilter == "codex" ? "all" : "codex");
+    }
+
+    private void GeminiCardClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        ResetCalendar.SetChannelFilter(ResetCalendar.ActiveChannelFilter == "gemini" ? "all" : "gemini");
     }
 
     private async void ResetEnabledClick(object sender, RoutedEventArgs args) => await ExecuteResetFromUiAsync(ResetEnabledSwitch.IsChecked == true);

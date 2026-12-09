@@ -16,6 +16,7 @@ internal sealed record ResetNewsPresentation(string Summary, string Description,
 
     internal static ResetNewsPresentation From(ResetNewsItem item, DateTimeOffset? now = null)
     {
+        if (item.IsGemini) return FromGemini(item, now);
         if (item.Kind == "announced") return new("Tibo 已确认重置完成", "依据 Tibo 的确认帖；具体到账以你的 Codex 用量为准。", "", "");
         if (item.Kind == "banked")
         {
@@ -29,7 +30,12 @@ internal sealed record ResetNewsPresentation(string Summary, string Description,
             ? new("原帖内容尚未取完整", "平台返回的原文不完整，程序正在补查。先保留这条历史，不把截断内容当作完成公告，也不需要你手动确认。", "", "")
             : new("这条历史消息还待核实", "原帖与上下文暂不足以确定它对应哪次重置，程序会继续补查。暂不计为已完成，也不会据此提醒。", "", "");
         var text = item.Text;
-        var result = new ResetNewsPresentation("Codex 额度重置预告", "Tibo 预告将进行一次额度重置。", "具体时间待公布", "原帖尚未给出可明确换算的时间，会继续留意后续消息。");
+        var hasPriorDone = Regex.IsMatch(text, @"\b(?:all\s+done|propagated)\b", RegexOptions.IgnoreCase)
+            && Regex.IsMatch(text, @"\b(?:reset\w*\s+again|another\s+reset|one\s+more\s+reset)\b", RegexOptions.IgnoreCase);
+        var hasEod = Regex.IsMatch(text, @"\b(?:by\s+(?:by\s+)?eod|end\s+of\s+day)\b", RegexOptions.IgnoreCase);
+        var desc = hasPriorDone ? "原帖同时确认上一次重置已完成，并预告下一次额度重置。" : "Tibo 预告将进行一次额度重置。";
+        var defaultTimeNote = hasEod ? "原帖预告当天结束前（EOD）完成，未指定具体时刻，会继续留意后续消息。" : "原帖尚未给出可明确换算的时间，会继续留意后续消息。";
+        var result = new ResetNewsPresentation("Codex 额度重置预告", desc, "具体时间待公布", defaultTimeNote);
         // Only interpret bounded, explicit time statements. The source text remains in the local cache.
         if (text.Length > 30000) return result;
         var matches = Clock.Matches(text).Cast<Match>().ToArray();
@@ -129,5 +135,33 @@ internal sealed record ResetNewsPresentation(string Summary, string Description,
         if (days.Length != 1) return false;
         date = postedDate.AddDays(days[0] == "tomorrow" ? 1 : 0);
         return true;
+    }
+
+    private static ResetNewsPresentation FromGemini(ResetNewsItem item, DateTimeOffset? now)
+    {
+        var text = item.Text ?? "";
+        var lower = text.ToLowerInvariant();
+        var tag = lower.Contains("thanksgiving") ? "（感恩节全员重置）"
+            : lower.Contains("all models") ? "（全模型配额重置）"
+            : lower.Contains("upgrading models") ? "（模型升级全员重置）"
+            : lower.Contains("caching") ? "（缓存优化全员重置）"
+            : "";
+
+        if (item.Kind == "announced")
+        {
+            return new(
+                "Varun 已宣布重置 Gemini 配额" + tag,
+                "依据 Varun Mohan (@_mohansolo) 的公开公告；这是公告发布时间，具体到账以你的 Antigravity 配额显示为准。",
+                "", "");
+        }
+        var codexView = From(item with { Channel = "codex", SourceUrl = "https://x.com/thsottiaux" }, now);
+        var timeNote = codexView.TimeNote.Replace("Codex 显示为准", "Antigravity 显示为准", StringComparison.Ordinal);
+        return new(
+            "Gemini / Antigravity 配额重置预告" + tag,
+            "Varun Mohan 预告将重置 Antigravity 的 Gemini 配额。",
+            codexView.TimeText,
+            timeNote,
+            codexView.ExpectedAt,
+            codexView.AlternativeAt);
     }
 }
