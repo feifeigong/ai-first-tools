@@ -1,5 +1,15 @@
 # 完整开发背景、产品决策与架构
 
+## 2026-12-09：Windows 0.4.13 发布（修复顶栏「↑ 更新」胶囊按钮交互与视觉反馈）
+
+面向 Windows 端发布 `0.4.13`，修复顶栏 `UpdatePillButton` 偶发无法点击和无禁用态反馈的问题：
+
+- **改动内容**：
+  - `MainWindow.xaml`：`UpdatePillButton` 补充 `VerticalAlignment="Center"`、`Height="28"`、`Padding="12,0"`、`CornerRadius="14"`、`Cursor="Hand"`、`FocusVisualStyle` 与显式 `shell:WindowChrome.IsHitTestVisibleInChrome="True"`，避免顶满 46px 标题栏上沿缩放热区；补充 `IsEnabled="False"` 触发 `Opacity="0.45"` 视觉反馈。
+  - `MainWindow.xaml.cs`：在 `CheckUpdatesAsync` 后台检查置灰期间同步更新 `UpdatePillButton.ToolTip = "正在检查最新版本…"`（检查结束后恢复版本号或隐藏）。
+  - `UpdateSelfTests.cs`：补充 `UpdatePillButton` 的尺寸、居中、手型光标及 `IsHitTestVisibleInChrome` 回归断言。
+- **复用组件**：继续复用已核对 `v0.4.9` 便携包（`sha256: 5e15d7d64b075861a513cbc642b3b3991c9fc3564b05cd390e32e797f3fc6f24`）中的未改动底层组件 `tools/dialog-mover-v0.4` 与 `tools/auto-resume`。
+
 ## 2026-12-09：Windows 0.4.12 发布（Antigravity 插件互通保留 WorkBuddy 原版 Logo）
 
 面向 Windows 端发布 `0.4.12`，同步 WorkBuddy 插件到 Antigravity 时自动保留原版插件 Logo：

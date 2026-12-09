@@ -205,6 +205,9 @@ internal static class UpdateSelfTests
                 // 自动检查只露出顶栏胶囊，不再同时弹一个底部横条
                 if (Named("UpdatePillButton").Visibility != System.Windows.Visibility.Visible || Named("UpdateBanner").Visibility != System.Windows.Visibility.Collapsed)
                     throw new InvalidOperationException($"requests={requests} pill={Named("UpdatePillButton").Visibility} banner={Named("UpdateBanner").Visibility} title={Text("UpdateTitle").Text} desc={Text("UpdateDescription").Text}");
+                var pill = (System.Windows.Controls.Button)Named("UpdatePillButton");
+                require(pill.Height == 28 && pill.VerticalAlignment == System.Windows.VerticalAlignment.Center && pill.Cursor == System.Windows.Input.Cursors.Hand);
+                require(System.Windows.Shell.WindowChrome.GetIsHitTestVisibleInChrome(pill));
                 // 底部横条里不再有第二个「下载并更新」入口
                 require(window.FindName("InstallUpdateButton") is null);
                 require(window.FindName("DismissUpdateButton") is null);

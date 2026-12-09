@@ -585,6 +585,7 @@ public partial class MainWindow : Window
         checkingUpdates = true;
         CheckUpdateButton.IsEnabled = false;
         UpdatePillButton.IsEnabled = false;
+        UpdatePillButton.ToolTip = "正在检查最新版本…";
         CheckUpdateButton.Content = "检查中…";
         try
         {

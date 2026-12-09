@@ -513,7 +513,7 @@ internal sealed partial class ResetNewsService : IDisposable
             throw new InvalidDataException();
         using var request = new HttpRequestMessage(HttpMethod.Get, address);
         request.Headers.Accept.ParseAdd(accept);
-        request.Headers.UserAgent.ParseAdd("AI-First-Tools/0.4.12");
+        request.Headers.UserAgent.ParseAdd("AI-First-Tools/0.4.13");
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
         if ((int)response.StatusCode is < 200 or >= 300 || response.Content.Headers.ContentLength > MaxBytes) throw new HttpRequestException();
         await using var source = await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
