@@ -13,9 +13,12 @@
 
 Windows 和 Mac 都内置所需运行组件，不用另装 Python、Node 或独立后台。Mac 当前为预览版，具体支持与验证范围见下文。
 
-![对话搬家界面](docs/assets/dialog-mover.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/plugin-sync-dark.png">
+  <img alt="插件互通界面" src="docs/assets/plugin-sync-light.png">
+</picture>
 
-*界面使用合成示例记录，不包含真实用户对话。工具箱支持深色与浅色两套主题，右上角一键切换。*
+*以上及下方界面预览均使用隔离合成示例数据渲染，不包含真实用户对话、账号或密钥。工具箱支持深色与浅色两套主题，右上角一键切换。*
 
 ## 下载安装
 
@@ -71,6 +74,10 @@ Windows 和 Mac 都内置所需运行组件，不用另装 Python、Node 或独�
 
 续跑使用本机已登录的 Codex 账号与会话，不替你申请账号或购买额度。
 
+![续跑与重置界面](docs/assets/reset-dual-page.png)
+
+*续跑与重置总览（合成示例）：自动续跑、定时用卡、5 小时计时开关与双路监控状态一目了然。*
+
 ## 可选：自动开启 5 小时计时
 
 在同一页面打开「自动开启 5 小时计时」。它独立于续跑，默认关闭，会消耗少量套餐额度；正常工作优先，没有任务续跑时才按需发一次极短的临时请求，不在工作聊天里堆积 hi，不调用重置卡。
@@ -85,6 +92,10 @@ Windows 和 Mac 都内置所需运行组件，不用另装 Python、Node 或独�
 - **准确识别**：长推文自动补全核对，严格区分等待重置、重置确认、发放重置卡、重置卡待发放和待核实，提供中文说明、北京时间及原帖链接。以官方原文及引用、回复链核对，关联表达无法可靠判断时保留“待核实”。网络或公开来源暂时不可用时会保留旧消息并自动重试，**轮询监控不保证实时或零遗漏**。
 
 想等官方重置又保留卡，关闭「自动使用重置卡」即可，续跑和提醒可以继续开启。提醒弹窗也能单独关闭用卡；公告不会直接触发用卡，继续任务仍以账号额度实际恢复为准。
+
+![Codex 与 Gemini 双路重置日历](docs/assets/reset-dual-calendar.png)
+
+*双路重置日历（合成示例）：支持「全部 / Codex · Tibo / Gemini · Varun」一键切换，同日双端更新并列展示中文说明与英文原帖。*
 
 ## 插件互通怎么用
 
@@ -101,6 +112,11 @@ Windows 和 Mac 都内置所需运行组件，不用另装 Python、Node 或独�
 ## 怎么搬对话
 
 打开「对话搬家」，选择来源软件并勾选记录，再点「搬到…」。接下来有两种方式：
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dialog-mover-dark.png">
+  <img alt="对话搬家界面" src="docs/assets/dialog-mover.png">
+</picture>
 
 | 方式 | 搬过去后是什么样 | 当前目的地 |
 | --- | --- | --- |
