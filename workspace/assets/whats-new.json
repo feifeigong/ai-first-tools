@@ -1,26 +1,26 @@
 {
   "schema": 1,
   "versions": {
-    "windows": "0.4.10",
+    "windows": "0.4.11",
     "macos": "0.4.5-macos-preview.33"
   },
-  "title": "新增「插件互通」与双路重置监控",
-  "description": "WorkBuddy 国内插件一键同步到 Codex / Antigravity / Claude Code，并双路追踪重置消息。",
+  "title": "修复重置监控异常断电后卡在重试中",
+  "description": "增强重置监控本地缓存落盘与自动恢复，保留插件互通与双路重置监控。",
   "items": [
     {
-      "label": "新增",
-      "title": "新增「插件互通」，一键同步 WorkBuddy 插件",
-      "text": "自动扫描本机 WorkBuddy 已装的国内生态插件（钉钉、飞书、腾讯会议、腾讯文档、邮件助手、北大法宝等），勾选目标软件即可一键同步，写入前自动备份并支持随时还原上次备份。"
+      "label": "修复",
+      "title": "防止断电或强退写坏重置监控缓存",
+      "text": "保存重置监控状态前先强制刷盘再原子替换，避免系统异常重启导致缓存被写为空字节，进而卡在「消息暂时无法更新 / 重试中」。"
+    },
+    {
+      "label": "改进",
+      "title": "自动识别并恢复全零损坏的监控缓存",
+      "text": "若检测到历史遗留的空字节或 0 字节重置缓存，自动备份隔离为 state.corrupt.bak 并重建拉取最新消息，同时保留非空未知格式的防覆盖保护。"
     },
     {
       "label": "新增",
-      "title": "内置授权登录与密钥引导，配置保存即热更新",
-      "text": "网页授权插件支持跨端共用凭证并自动唤起浏览器；邮件助手（QQ/163/126 等邮箱授权码）与北大法宝（1 年 Token）提供分步引导弹窗，保存后本地热更新生效，减少重复重启。"
-    },
-    {
-      "label": "新增",
-      "title": "重置监控与日历升级为 Codex + Gemini 双路追踪",
-      "text": "同时追踪 Codex（Tibo）与 Gemini / Antigravity（Varun Mohan）的官方重置消息，可在日历顶部一键切换视图，长推文自动补全核对。"
+      "title": "保留 0.4.10「插件互通」与双路重置监控",
+      "text": "支持 WorkBuddy 国内生态插件一键同步到 Codex / Antigravity / Claude Code，并同步追踪 Codex（Tibo）与 Gemini（Varun Mohan）官方重置动态。"
     }
   ]
 }

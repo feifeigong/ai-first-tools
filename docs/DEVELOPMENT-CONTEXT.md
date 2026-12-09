@@ -1,5 +1,16 @@
 # 完整开发背景、产品决策与架构
 
+## 2026-12-09：Windows 0.4.11 发布（重置监控缓存刷盘保护与全零损坏自动恢复）
+
+面向 Windows 端发布 `0.4.11`，根治异常关机/中断写坏重置监控缓存导致的永久卡死：
+
+- **问题根因**：用户本机实测发现 `reset-notices/state.json` 在异常写入后出现 39,230 字节全 `0x00` 空字节（NTFS 元数据已提交但缓冲数据未落盘的典型症状），`ResetNewsService.Load()` 读取时抛出 `JsonException: '0x00' is an invalid start of a value`，导致后续刷新持续异常并停留在「消息暂时无法更新 / 重试中」。
+- **加固改动**：
+  - `ResetNewsService.Save` 改用 `FileStream(..., FileOptions.WriteThrough)` 并在 `File.Move` 原子替换前显式调用 `Flush(flushToDisk: true)`；
+  - `ResetNewsService.Load(quarantineNullFile)` 在持锁路径中若检测到 0 字节或全 `0x00` 的缓存文件，自动将其迁移备份至 `state.corrupt.bak` 后按初始引导状态重建恢复；非锁只读路径 `ReadCached()` 不改磁盘，且对非空未知格式 JSON（如 `"{unreadable settings}"`）继续保持 fail-closed 拒绝覆盖保护。
+  - 在 `ResetNewsTests.cs` 新增空字节/0 字节自动隔离恢复回归用例；共享 `macos/ResetBridge` 已编译验证零警告、零错误。
+- **复用组件**：`dialog-mover/`、`auto-resume/`、`txcript/` 与 `installer/` 自 `v0.4.9` 以来未改动，继续复用已核对 `v0.4.9` 便携包（`sha256: 5e15d7d64b075861a513cbc642b3b3991c9fc3564b05cd390e32e797f3fc6f24`）中的 `tools/dialog-mover-v0.4` 与 `tools/auto-resume`。
+
 ## 2026-12-09：Windows 0.4.10 发布（插件互通与双路重置监控）
 
 本次提交面向 Windows 端发布 `0.4.10`：

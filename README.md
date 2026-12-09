@@ -1,6 +1,6 @@
 # AI一手工具箱
 
-**Windows 0.4.10 已发布：** 新增「插件互通」（一键同步 WorkBuddy 国内生态插件到 Codex / Antigravity / Claude Code）与 Codex + Gemini 双路重置监控；Mac 预览版仍为 `0.4.5-macos-preview.33`。Windows 上搬完 DeepSeek 对话后正在打开的窗口会重新打开并显示新记录；Mac 预览版尚未包含本轮 Windows 新增的「插件互通」与双路监控。
+**Windows 0.4.11 已发布：** 新增「插件互通」（一键同步 WorkBuddy 国内生态插件到 Codex / Antigravity / Claude Code）、Codex + Gemini 双路重置监控，并加固重置监控缓存的落盘与全零损坏自动恢复；Mac 预览版仍为 `0.4.5-macos-preview.33`。Windows 上搬完 DeepSeek 对话后正在打开的窗口会重新打开并显示新记录；Mac 预览版尚未包含本轮 Windows 新增的「插件互通」与双路监控。
 
 把好用的 AI 小工具放在一起。打开一个窗口，点一下就能用。
 
@@ -9,7 +9,7 @@
 | **完整对话迁移** | 把旧消息复制到另一个支持的软件，原记录保留。 |
 | **智能搬家** | 完整旧记录保存在本机，搬到 Copilot 后按需查找，适合继续长对话。 |
 | **续跑与重置** | Codex 额度恢复后接着做；同时追踪 Codex（Tibo）与 Gemini（Varun Mohan）的重置消息，以中文、北京时间、双端日历和弹框提醒你。 |
-| **插件互通** | 自动扫描 WorkBuddy 已装的国内生态插件（钉钉、飞书、腾讯会议、腾讯文档、邮件助手、北大法宝、QQ 邮箱等），一键同步到 Codex / Antigravity / Claude Code（当前于 Windows 0.4.10 发布；Mac 预览版仍为 `0.4.5-macos-preview.33`）。 |
+| **插件互通** | 自动扫描 WorkBuddy 已装的国内生态插件（钉钉、飞书、腾讯会议、腾讯文档、邮件助手、北大法宝、QQ 邮箱等），一键同步到 Codex / Antigravity / Claude Code（当前于 Windows 0.4.11 发布；Mac 预览版仍为 `0.4.5-macos-preview.33`）。 |
 
 Windows 和 Mac 都内置所需运行组件，不用另装 Python、Node 或独立后台。Mac 当前为预览版，具体支持与验证范围见下文。
 
@@ -36,7 +36,7 @@ Windows 和 Mac 都内置所需运行组件，不用另装 Python、Node 或独�
 
 ### 推荐：Windows 安装版
 
-**[⬇ 下载 Windows 安装包 v0.4.10](https://github.com/feifeigong/ai-first-tools/releases/download/v0.4.10/AI-First-Tools-Setup-0.4.10.exe)**
+**[⬇ 下载 Windows 安装包 v0.4.11](https://github.com/feifeigong/ai-first-tools/releases/download/v0.4.11/AI-First-Tools-Setup-0.4.11.exe)**
 
 1. 下载上面的安装包，双击打开。
 2. 点击「安装」，等它完成。
@@ -48,7 +48,7 @@ Windows 和 Mac 都内置所需运行组件，不用另装 Python、Node 或独�
 
 ### 可选：Windows 免安装版
 
-**[⬇ 下载免安装压缩包 v0.4.10](https://github.com/feifeigong/ai-first-tools/releases/download/v0.4.10/AI-First-Tools-Portable-0.4.10-win-x64.zip)**
+**[⬇ 下载免安装压缩包 v0.4.11](https://github.com/feifeigong/ai-first-tools/releases/download/v0.4.11/AI-First-Tools-Portable-0.4.11-win-x64.zip)**
 
 解压**整个压缩包**，进入文件夹，双击「AI一手工具箱.exe」。不能只拿走一个 EXE，也不要直接在压缩包里面运行。可以给这个 EXE 创建桌面快捷方式，以后不用再找文件夹。
 
@@ -95,7 +95,7 @@ Windows 和 Mac 都内置所需运行组件，不用另装 Python、Node 或独�
 
 ## 插件互通怎么用
 
-> 当前「插件互通」随 **Windows 0.4.10** 发布（支持的国内插件包括钉钉、飞书、腾讯会议、腾讯文档、邮件助手、北大法宝、QQ 邮箱等）；Mac 预览版仍停留在 `0.4.5-macos-preview.33`。
+> 当前「插件互通」随 **Windows 0.4.11** 发布（支持的国内插件包括钉钉、飞书、腾讯会议、腾讯文档、邮件助手、北大法宝、QQ 邮箱等）；Mac 预览版仍停留在 `0.4.5-macos-preview.33`。
 
 打开工具箱顶部 **「插件互通」**，不需要敲任何命令：
 
@@ -163,7 +163,7 @@ Windows0.3.25 / Mac preview.29 已修复新版 Copilot 完整搬家无法保存�
 
 ## 更新、卸载与反馈
 
-**更新后，一眼知道变了什么**：Windows v0.3.19 / Mac preview.22 起，首次正常打开用小窗简短展示本次变化，同版关闭后不反复提示。说明离线可读，已开始操作时不延后打断；当前默认隐藏版本号回看入口，完整说明可在[本版发布页](https://github.com/feifeigong/ai-first-tools/releases/tag/v0.4.10)阅读。详见[更新展示说明](docs/WHATS-NEW.md)。
+**更新后，一眼知道变了什么**：Windows v0.3.19 / Mac preview.22 起，首次正常打开用小窗简短展示本次变化，同版关闭后不反复提示。说明离线可读，已开始操作时不延后打断；当前默认隐藏版本号回看入口，完整说明可在[本版发布页](https://github.com/feifeigong/ai-first-tools/releases/tag/v0.4.11)阅读。详见[更新展示说明](docs/WHATS-NEW.md)。
 
 - **Windows 和 Mac 都会自动提醒更新**：有新版时出现「下载并更新」，点一次即可下载、校验、更新并重新打开。也能点击「检查更新」。新工具随工具箱一起更新，无需单独添加。
 - 安装版自动覆盖更新；免安装版更新原来的整个程序目录。不操作各 AI 软件的对话目录，保留工具箱设置。搬运未结束时不会强制停止；下载可取消，网络不通仍能正常使用。

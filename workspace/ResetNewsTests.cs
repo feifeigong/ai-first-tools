@@ -463,5 +463,29 @@ internal static partial class ResetNewsTests
             try { fixture.Service.SetEnabledAsync(false).GetAwaiter().GetResult(); } catch (JsonException) { rejected = true; }
             require(rejected && File.ReadAllText(fixture.StateFile) == before && fixture.Handler.Count == 0);
         });
+        check("Null-filled or empty state file recovers cleanly by quarantining the damaged cache", () =>
+        {
+            using var fixture = new Fixture();
+            Directory.CreateDirectory(fixture.DirectoryPath);
+            File.WriteAllBytes(fixture.StateFile, new byte[4096]);
+            fixture.Service.ReadCached();
+            require(fixture.Service.Snapshot.StatusText != "消息暂时无法更新" && File.Exists(fixture.StateFile));
+            fixture.Add("Codex quota has reset. Enjoy.", 0.5);
+            fixture.Refresh();
+            var backup = Path.Combine(fixture.DirectoryPath, "state.corrupt.bak");
+            require(fixture.Service.Snapshot.Fresh && fixture.Service.Snapshot.Items.Count >= 1);
+            require(File.Exists(backup) && File.ReadAllBytes(backup).Length == 4096);
+            var parsed = JsonNode.Parse(File.ReadAllText(fixture.StateFile))!;
+            require(parsed["version"]?.GetValue<int>() == 1);
+
+            using var emptyFixture = new Fixture();
+            Directory.CreateDirectory(emptyFixture.DirectoryPath);
+            File.WriteAllBytes(emptyFixture.StateFile, Array.Empty<byte>());
+            emptyFixture.Service.SetEnabledAsync(false).GetAwaiter().GetResult();
+            var emptyBackup = Path.Combine(emptyFixture.DirectoryPath, "state.corrupt.bak");
+            require(File.Exists(emptyBackup) && File.ReadAllBytes(emptyBackup).Length == 0);
+            var emptyParsed = JsonNode.Parse(File.ReadAllText(emptyFixture.StateFile))!;
+            require(emptyParsed["enabled"]?.GetValue<bool>() == false);
+        });
     }
 }

@@ -147,13 +147,31 @@ internal sealed partial class ResetNewsService : IDisposable
         throw new IOException("提醒设置正在更新，请稍后重试。");
     }
 
-    private Saved Load()
+    private static bool IsZeroOrEmptyState(byte[] bytes)
+    {
+        for (var i = 0; i < bytes.Length; i++)
+            if (bytes[i] != 0) return false;
+        return true;
+    }
+
+    private Saved Load(bool quarantineNullFile = false)
     {
         Plain(DataDirectory);
         Plain(StateFile);
         if (!File.Exists(StateFile)) return Bootstrap(new Saved());
         if (new FileInfo(StateFile).Length > MaxBytes) throw new InvalidDataException();
-        var result = JsonSerializer.Deserialize<Saved>(File.ReadAllText(StateFile, Encoding.UTF8), Json) ?? throw new InvalidDataException();
+        var raw = File.ReadAllBytes(StateFile);
+        if (IsZeroOrEmptyState(raw))
+        {
+            if (quarantineNullFile)
+            {
+                var backup = Path.Combine(DataDirectory, "state.corrupt.bak");
+                Plain(backup);
+                File.Move(StateFile, backup, true);
+            }
+            return Bootstrap(new Saved());
+        }
+        var result = JsonSerializer.Deserialize<Saved>(raw, Json) ?? throw new InvalidDataException();
         if (result.Version != 1 || result.Items is null || result.Pending is null || result.Seen is null || result.SeenStages is null
             || result.Items.Count > 120 || result.Seen.Count > 4000 || result.SeenStages.Count > 4000
             || result.HistoryQueue is null || result.HistoryQueue.Count > 300 || result.HistoryChecked is null || result.HistoryChecked.Count > 600
@@ -196,7 +214,11 @@ internal sealed partial class ResetNewsService : IDisposable
                 encoded = JsonSerializer.SerializeToUtf8Bytes(value, Json);
             }
             if (encoded.Length > MaxBytes) throw new InvalidDataException();
-            File.WriteAllBytes(temporary, encoded);
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                stream.Write(encoded, 0, encoded.Length);
+                stream.Flush(flushToDisk: true);
+            }
             File.Move(temporary, StateFile, true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
@@ -250,7 +272,7 @@ internal sealed partial class ResetNewsService : IDisposable
         Saved saved;
         using (StateLock())
         {
-            saved = Load();
+            saved = Load(quarantineNullFile: true);
             saved.Enabled = enabled;
             if (!enabled) saved.Pending.Clear();
             Save(saved);
@@ -270,7 +292,7 @@ internal sealed partial class ResetNewsService : IDisposable
         var skipped = false;
         using (StateLock())
         {
-            var saved = starting = Load();
+            var saved = starting = Load(quarantineNullFile: true);
             if (!saved.Enabled || (saved.LastCheckedAt is { } last && now - last < (manual ? manualInterval : autoInterval))
                 || (!manual && saved.NextCheck is { } next && now < next)) skipped = true;
             else
@@ -309,7 +331,7 @@ internal sealed partial class ResetNewsService : IDisposable
             Saved updated;
             using (StateLock())
             {
-                var saved = updated = Load(); // Preserve preference/seen changes made while HTTP was in flight.
+                var saved = updated = Load(quarantineNullFile: true); // Preserve preference/seen changes made while HTTP was in flight.
                 var finished = clock();
                 if (!saved.Initialized) { saved.Initialized = true; saved.AlertSince = finished.AddHours(-6); }
                 saved.Items = items.GroupBy(item => item.Id).Select(group => group.First()).Concat(saved.Items.Where(old => items.All(item => item.Id != old.Id)))
@@ -375,7 +397,7 @@ internal sealed partial class ResetNewsService : IDisposable
             Saved failed;
             using (StateLock())
             {
-                var saved = failed = Load();
+                var saved = failed = Load(quarantineNullFile: true);
                 var combinedRecovered = (history?.Items ?? Enumerable.Empty<ResetNewsItem>()).Concat(geminiItems).ToList();
                 if (combinedRecovered.Count > 0)
                 {
@@ -454,7 +476,7 @@ internal sealed partial class ResetNewsService : IDisposable
             Saved saved;
             using (StateLock())
             {
-                saved = Load();
+                saved = Load(quarantineNullFile: true);
                 var now = clock();
                 if (saved.Enabled && IsFresh(saved, now))
                 {
@@ -491,7 +513,7 @@ internal sealed partial class ResetNewsService : IDisposable
             throw new InvalidDataException();
         using var request = new HttpRequestMessage(HttpMethod.Get, address);
         request.Headers.Accept.ParseAdd(accept);
-        request.Headers.UserAgent.ParseAdd("AI-First-Tools/0.4.10");
+        request.Headers.UserAgent.ParseAdd("AI-First-Tools/0.4.11");
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
         if ((int)response.StatusCode is < 200 or >= 300 || response.Content.Headers.ContentLength > MaxBytes) throw new HttpRequestException();
         await using var source = await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
