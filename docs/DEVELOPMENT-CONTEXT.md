@@ -1,5 +1,15 @@
 # 完整开发背景、产品决策与架构
 
+## 2026-12-09：Windows 0.4.12 发布（Antigravity 插件互通保留 WorkBuddy 原版 Logo）
+
+面向 Windows 端发布 `0.4.12`，同步 WorkBuddy 插件到 Antigravity 时自动保留原版插件 Logo：
+
+- **改动内容**：
+  - `PluginSyncEngine.ResolveWorkBuddyLogoPath` 按安全路径边界优先读取 `.codebuddy-plugin/plugin.json` 相对 `logo`/`icon`/`avatar` 字段及 `ai.workbuddy/assets/icon.{png,svg,webp,jpg,jpeg}` 等标准路径，拒绝越界与重解析点；在 `BuildAntigravitySinglePlugin` 中直接复制原版图标文件至 `assets/logo{ext}` 并在 `plugin.json` 引用，仅当无原版图标（如仅本机 CLI 的飞书）时回退内置 SVG。
+  - `IsAntigravityPluginSynced` 新增 `IsAntigravityLogoUpToDate` 检查：已同步过的旧版占位图标会自动识别为待同步，点一次「一键同步」即可无损升级到原版 Logo，不改动现有授权或配置。
+  - 在 `PluginSyncTests.cs` 新增 PNG/SVG 原版图标保留、越界路径拒绝、缺失回退及旧占位图标升级检测回归用例。
+- **复用组件**：继续复用已核对 `v0.4.9` 便携包（`sha256: 5e15d7d64b075861a513cbc642b3b3991c9fc3564b05cd390e32e797f3fc6f24`）中的未改动底层组件 `tools/dialog-mover-v0.4` 与 `tools/auto-resume`。
+
 ## 2026-12-09：Windows 0.4.11 发布（重置监控缓存刷盘保护与全零损坏自动恢复）
 
 面向 Windows 端发布 `0.4.11`，根治异常关机/中断写坏重置监控缓存导致的永久卡死：

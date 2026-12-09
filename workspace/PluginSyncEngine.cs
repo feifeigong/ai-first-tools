@@ -1985,6 +1985,7 @@ if __name__ == ""__main__"":
         var dirName = AntigravityPluginDirName(plugin);
         var pluginDir = Path.Combine(env.AntigravityConfigRoot, "plugins", dirName);
         if (!IsRealDirectory(pluginDir) || !File.Exists(Path.Combine(pluginDir, "plugin.json"))) return false;
+        if (!IsAntigravityLogoUpToDate(plugin, pluginDir)) return false;
         if (plugin.Kind == PluginKind.CliSkill)
         {
             return plugin.SkillEntries.Count == 0 ||
@@ -1993,6 +1994,23 @@ if __name__ == ""__main__"":
         var mcps = ParseAntigravityPluginMcps(Path.Combine(pluginDir, "mcp_config.json"));
         if (!mcps.Contains(plugin.McpServerName)) return false;
         return plugin.SkillEntries.All(s => IsRealDirectory(Path.Combine(pluginDir, "skills", s.Name)));
+    }
+
+    private static bool IsAntigravityLogoUpToDate(DiscoveredPlugin plugin, string pluginDir)
+    {
+        var sourceLogo = ResolveWorkBuddyLogoPath(plugin.InstallPath);
+        if (sourceLogo is null) return true;
+        var ext = Path.GetExtension(sourceLogo).ToLowerInvariant();
+        var expectedRel = "assets/logo" + ext;
+        var installedLogo = Path.Combine(pluginDir, "assets", "logo" + ext);
+        if (!File.Exists(installedLogo)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(pluginDir, "plugin.json"), Encoding.UTF8));
+            if (ReadString(doc.RootElement, "logo") != expectedRel) return false;
+            return File.ReadAllBytes(installedLogo).SequenceEqual(File.ReadAllBytes(sourceLogo));
+        }
+        catch { return false; }
     }
 
     private HashSet<string> ReadManagedAntigravityPlugins()
@@ -2036,7 +2054,19 @@ if __name__ == ""__main__"":
         if (Directory.Exists(pluginDir)) RemoveJunctionOrDir(pluginDir);
         Directory.CreateDirectory(Path.Combine(pluginDir, "assets"));
 
-        File.WriteAllText(Path.Combine(pluginDir, "assets", "logo.svg"), CreatePluginLogoSvg(dirName), new UTF8Encoding(false));
+        var sourceLogo = ResolveWorkBuddyLogoPath(plugin.InstallPath);
+        string logoRel;
+        if (sourceLogo is not null)
+        {
+            var ext = Path.GetExtension(sourceLogo).ToLowerInvariant();
+            logoRel = "assets/logo" + ext;
+            File.Copy(sourceLogo, Path.Combine(pluginDir, "assets", "logo" + ext), overwrite: true);
+        }
+        else
+        {
+            logoRel = "assets/logo.svg";
+            File.WriteAllText(Path.Combine(pluginDir, "assets", "logo.svg"), CreatePluginLogoSvg(dirName), new UTF8Encoding(false));
+        }
 
         var pluginJson = JsonSerializer.Serialize(new
         {
@@ -2046,7 +2076,7 @@ if __name__ == ""__main__"":
             description = string.IsNullOrWhiteSpace(plugin.Description)
                 ? $"由 AI一手工具箱同步的「{plugin.DisplayName}」插件"
                 : plugin.Description,
-            logo = "assets/logo.svg",
+            logo = logoRel,
         }, new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         File.WriteAllText(Path.Combine(pluginDir, "plugin.json"), pluginJson + "\n", new UTF8Encoding(false));
 
@@ -2121,6 +2151,75 @@ if __name__ == ""__main__"":
         }
 
         return pluginDir;
+    }
+
+    internal static string? ResolveWorkBuddyLogoPath(string? installPath)
+    {
+        if (string.IsNullOrWhiteSpace(installPath) || !IsRealDirectory(installPath)) return null;
+        string rootFull;
+        try
+        {
+            rootFull = Path.GetFullPath(installPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                       + Path.DirectorySeparatorChar;
+        }
+        catch { return null; }
+
+        var allowedExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".svg", ".webp", ".jpg", ".jpeg" };
+
+        static string? TryValidateLogoFile(string root, string candidate, HashSet<string> exts)
+        {
+            if (string.IsNullOrWhiteSpace(candidate)) return null;
+            try
+            {
+                var full = Path.GetFullPath(candidate);
+                if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return null;
+                if (!File.Exists(full) || (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) return null;
+                if (!exts.Contains(Path.GetExtension(full))) return null;
+                var len = new FileInfo(full).Length;
+                return len is > 0 and <= 2 * 1024 * 1024 ? full : null;
+            }
+            catch { return null; }
+        }
+
+        // 1. Relative logo / icon / avatar in .codebuddy-plugin/plugin.json
+        var manifestPath = Path.Combine(rootFull, ".codebuddy-plugin", "plugin.json");
+        if (File.Exists(manifestPath))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath, Encoding.UTF8));
+                foreach (var field in new[] { "logo", "icon", "avatar" })
+                {
+                    var rel = ReadString(doc.RootElement, field);
+                    if (string.IsNullOrWhiteSpace(rel) || rel.Contains("://", StringComparison.Ordinal) ||
+                        rel.StartsWith("data:", StringComparison.OrdinalIgnoreCase) || Path.IsPathRooted(rel))
+                    {
+                        continue;
+                    }
+                    var candidate = TryValidateLogoFile(rootFull, Path.Combine(rootFull, rel), allowedExts);
+                    if (candidate is not null) return candidate;
+                }
+            }
+            catch { }
+        }
+
+        // 2-5. Standard WorkBuddy asset locations (PNG/SVG/WEBP/JPG)
+        var relDirs = new[] { Path.Combine("ai.workbuddy", "assets"), "assets", "" };
+        var stems = new[] { "icon", "logo" };
+        var extsOrder = new[] { ".png", ".svg", ".webp", ".jpg", ".jpeg" };
+        foreach (var dir in relDirs)
+        {
+            foreach (var stem in stems)
+            {
+                foreach (var ext in extsOrder)
+                {
+                    var relPath = string.IsNullOrEmpty(dir) ? stem + ext : Path.Combine(dir, stem + ext);
+                    var hit = TryValidateLogoFile(rootFull, Path.Combine(rootFull, relPath), allowedExts);
+                    if (hit is not null) return hit;
+                }
+            }
+        }
+        return null;
     }
 
     private static string CreatePluginLogoSvg(string dirName)

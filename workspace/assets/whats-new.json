@@ -1,26 +1,26 @@
 {
   "schema": 1,
   "versions": {
-    "windows": "0.4.11",
+    "windows": "0.4.12",
     "macos": "0.4.5-macos-preview.33"
   },
-  "title": "修复重置监控异常断电后卡在重试中",
-  "description": "增强重置监控本地缓存落盘与自动恢复，保留插件互通与双路重置监控。",
+  "title": "插件互通保留 WorkBuddy 原版 Logo",
+  "description": "同步到 Antigravity 的插件自动沿用 WorkBuddy 原版图标，并保留断电防坏保护。",
   "items": [
     {
-      "label": "修复",
-      "title": "防止断电或强退写坏重置监控缓存",
-      "text": "保存重置监控状态前先强制刷盘再原子替换，避免系统异常重启导致缓存被写为空字节，进而卡在「消息暂时无法更新 / 重试中」。"
+      "label": "改进",
+      "title": "Antigravity 同步插件保留原版 Logo",
+      "text": "同步 WorkBuddy 插件到 Antigravity 时，自动复制原插件包里的官方 PNG/SVG 图标（如北大法宝、钉钉、腾讯文档、腾讯会议、邮件助手及后续新装插件），不再统一替换成简化占位图标。"
     },
     {
       "label": "改进",
-      "title": "自动识别并恢复全零损坏的监控缓存",
-      "text": "若检测到历史遗留的空字节或 0 字节重置缓存，自动备份隔离为 state.corrupt.bak 并重建拉取最新消息，同时保留非空未知格式的防覆盖保护。"
+      "title": "已同步插件自动识别可升级原版图标",
+      "text": "之前已同步过的插件升级本版后会自动提示待同步，点一次「一键同步」即可无损替换为原版 Logo，不影响现有授权与配置。"
     },
     {
-      "label": "新增",
-      "title": "保留 0.4.10「插件互通」与双路重置监控",
-      "text": "支持 WorkBuddy 国内生态插件一键同步到 Codex / Antigravity / Claude Code，并同步追踪 Codex（Tibo）与 Gemini（Varun Mohan）官方重置动态。"
+      "label": "修复",
+      "title": "保留 0.4.11 重置监控防断电损坏加固",
+      "text": "继续包含重置监控缓存刷盘保护与全零/空字节损坏文件自动隔离恢复机制，避免异常重启后卡在「重试中」。"
     }
   ]
 }

@@ -917,6 +917,94 @@ internal static class PluginSyncTests
             var syncedMsg = PluginSyncPage.FormatManualScanNotice(freshNew, freshNew, now);
             require(syncedMsg.Contains("无需重复同步", StringComparison.Ordinal));
         });
+
+        check("Antigravity sync preserves WorkBuddy original PNG/SVG logos and detects logo upgrades", () =>
+        {
+            var logoSandbox = Path.Combine(Path.GetTempPath(), "ai-first-plugin-logo-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(logoSandbox);
+            try
+            {
+                var logoEnv = CreateSyntheticEnvironment(logoSandbox);
+                var cacheRoot = Path.Combine(logoEnv.WorkBuddyRoot, "plugins", "cache", "workbuddy-connector-plugins-official");
+                var tmeetInstall = Path.Combine(cacheRoot, "tmeet", "1.1.0");
+                var dwsInstall = Path.Combine(cacheRoot, "dingtalk", "1.0.0");
+
+                // Write traversal outside target + valid PNG for tmeet, SVG for dingtalk, no icon for future-oa-mcp
+                var outsidePng = Path.Combine(cacheRoot, "outside.png");
+                File.WriteAllBytes(outsidePng, new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x99 });
+                Directory.CreateDirectory(Path.Combine(tmeetInstall, "ai.workbuddy", "assets"));
+                var tmeetPng = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02, 0x03, 0x04 };
+                File.WriteAllBytes(Path.Combine(tmeetInstall, "ai.workbuddy", "assets", "icon.png"), tmeetPng);
+                File.WriteAllText(
+                    Path.Combine(tmeetInstall, ".codebuddy-plugin", "plugin.json"),
+                    "{\"icon\":\"../../../outside.png\",\"extensions\":{\"ai.workbuddy\":{\"display\":{\"name_zh\":\"腾讯会议\",\"description_zh\":\"腾讯会议\"}}}}",
+                    Encoding.UTF8);
+
+                Directory.CreateDirectory(Path.Combine(dwsInstall, "ai.workbuddy", "assets"));
+                var dwsSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><circle cx=\"32\" cy=\"32\" r=\"24\" fill=\"#4285F4\"/></svg>";
+                File.WriteAllText(Path.Combine(dwsInstall, "ai.workbuddy", "assets", "icon.svg"), dwsSvg, Encoding.UTF8);
+
+                require(PluginSyncEngine.ResolveWorkBuddyLogoPath(tmeetInstall) == Path.GetFullPath(Path.Combine(tmeetInstall, "ai.workbuddy", "assets", "icon.png")));
+                require(PluginSyncEngine.ResolveWorkBuddyLogoPath(dwsInstall) == Path.GetFullPath(Path.Combine(dwsInstall, "ai.workbuddy", "assets", "icon.svg")));
+                require(PluginSyncEngine.ResolveWorkBuddyLogoPath(Path.Combine(cacheRoot, "future-oa-mcp", "1.0.0")) is null);
+                require(PluginSyncEngine.ResolveWorkBuddyLogoPath(Path.Combine(logoSandbox, "does-not-exist")) is null);
+
+                var logoEngine = new PluginSyncEngine(logoEnv, new FakeProber(), new FakeRunner());
+                var snap = logoEngine.ScanAsync().GetAwaiter().GetResult();
+                foreach (var t in snap.Targets) t.Selected = t.Id == "antigravity";
+                var res1 = logoEngine.SyncAsync(snap).GetAwaiter().GetResult();
+                require(res1.Success);
+
+                var agyTmeetDir = Path.Combine(logoEnv.AntigravityConfigRoot, "plugins", "tmeet");
+                var agyDwsDir = Path.Combine(logoEnv.AntigravityConfigRoot, "plugins", "dingtalk");
+                var agyFutureDir = Path.Combine(logoEnv.AntigravityConfigRoot, "plugins", "future-oa-mcp");
+
+                using (var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(agyTmeetDir, "plugin.json"), Encoding.UTF8)))
+                {
+                    require(doc.RootElement.GetProperty("logo").GetString() == "assets/logo.png");
+                }
+                require(File.ReadAllBytes(Path.Combine(agyTmeetDir, "assets", "logo.png")).SequenceEqual(tmeetPng));
+
+                using (var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(agyDwsDir, "plugin.json"), Encoding.UTF8)))
+                {
+                    require(doc.RootElement.GetProperty("logo").GetString() == "assets/logo.svg");
+                }
+                require(File.ReadAllText(Path.Combine(agyDwsDir, "assets", "logo.svg"), Encoding.UTF8) == dwsSvg);
+
+                using (var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(agyFutureDir, "plugin.json"), Encoding.UTF8)))
+                {
+                    require(doc.RootElement.GetProperty("logo").GetString() == "assets/logo.svg");
+                }
+                require(File.Exists(Path.Combine(agyFutureDir, "assets", "logo.svg")));
+
+                var snapSynced = logoEngine.ScanAsync().GetAwaiter().GetResult();
+                require(snapSynced.Plugins.Single(p => p.Id == "tmeet").SyncedToAntigravity);
+                require(snapSynced.Plugins.Single(p => p.Id == "dingtalk").SyncedToAntigravity);
+                require(snapSynced.Plugins.Single(p => p.Id == "future-oa-mcp").SyncedToAntigravity);
+
+                // Simulate a pre-0.4.12 plugin using placeholder SVG logo: must detect upgrade needed
+                File.WriteAllText(
+                    Path.Combine(agyTmeetDir, "plugin.json"),
+                    "{\"name\":\"tmeet\",\"displayName\":\"腾讯会议\",\"logo\":\"assets/logo.svg\"}",
+                    Encoding.UTF8);
+                var snapUpgrade = logoEngine.ScanAsync().GetAwaiter().GetResult();
+                require(!snapUpgrade.Plugins.Single(p => p.Id == "tmeet").SyncedToAntigravity);
+                require(snapUpgrade.Plugins.Single(p => p.Id == "dingtalk").SyncedToAntigravity);
+
+                foreach (var t in snapUpgrade.Targets) t.Selected = t.Id == "antigravity";
+                var res2 = logoEngine.SyncAsync(snapUpgrade).GetAwaiter().GetResult();
+                require(res2.Success);
+                using (var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(agyTmeetDir, "plugin.json"), Encoding.UTF8)))
+                {
+                    require(doc.RootElement.GetProperty("logo").GetString() == "assets/logo.png");
+                }
+                require(logoEngine.ScanAsync().GetAwaiter().GetResult().Plugins.Single(p => p.Id == "tmeet").SyncedToAntigravity);
+            }
+            finally
+            {
+                try { Directory.Delete(logoSandbox, true); } catch { }
+            }
+        });
     }
 
     internal static PluginSyncSnapshot BuildVisualFixtureSnapshot()
