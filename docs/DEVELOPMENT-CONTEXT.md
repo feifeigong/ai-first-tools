@@ -1,5 +1,20 @@
 # 完整开发背景、产品决策与架构
 
+## 2026-12-12：Windows 0.4.15 发布（安装包大幅瘦身、Core 增量更新与无白边弹窗）
+
+面向 Windows 端发布 `0.4.15`，解决安装包过大（234 MB）、每次小更新需整包重下以及深色模式下重置提醒弹窗顶栏/外框泛白的问题：
+
+- **安装包大幅瘦身**：
+  - `auto-resume`：移除随包捆绑的 377 MB OpenAI Codex 厂商二进制（`AI一手续跑后台.spec`、`paths.py`、`run.py`、`bundle_tests.py`），冻结版体积由 `399.49 MB` 降至 `19.58 MB`；运行时优先使用内置（若存在，保持 macOS 及旧测试兼容），否则自动发现本机已安装的 Codex CLI（npm / pnpm / bun / PATH）、Codex Desktop（MSIX/WindowsApps）及 VS Code / Cursor / Antigravity 官方 Codex 扩展内置的原生 `codex.exe`。
+  - `.NET 8` 与压缩：`AIFirst.Workspace.csproj` 设置 `<SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>` 裁去 13 个未使用的外语资源目录（~16.5 MB）；`scripts/package.ps1` 在发布前清理旧输出避免残留文件；`installer/setup.nsi` 切换至 `SetCompressor /SOLID lzma`。
+- **Core 核心增量更新（`AI-First-Tools-Core-<version>-win-x64.zip`）**：
+  - `scripts/package.ps1` 额外生成仅含 `update-manifest.json`、主程序、`assets/` 与 `docs/` 的核心增量 zip（约 1–3 MB），并与 `Setup`、`Portable` 一同写入 `SHA256SUMS.txt`（完全兼容旧版客户端）。
+  - `UpdateClient`、`UpdatePackage.ExtractCore` / `Apply(coreOverlay: true)` 与 `UpdateRunner`：升级时优先拉取 `Core` 增量包，逐一验证未包含文件在本机目标目录的精确大小与 SHA-256；若任何底层组件或运行时哈希变化/损坏则自动无缝回退全量安装包。
+- **弹窗深浅色无白边统一**：
+  - `ResetNoticeWindow.xaml/.cs` 改版为 `WindowStyle="None" AllowsTransparency="True"` 透明圆角卡片（带阴影、自绘 `×`、顶部可拖动、`Esc` 关闭），彻底消除深色模式下的白色系统标题栏与外框。
+  - `NativeMethods.ApplyThemeTitleBar` 通过 DWM `DWMWA_USE_IMMERSIVE_DARK_MODE` 同步 `PluginTokenDialog` 与 `UpdateProgressWindow` 标题栏主题。
+- **复用组件**：`tools/dialog-mover-v0.4` 继续复用已核对 `v0.4.9` 便携包（`sha256: 5e15d7d64b075861a513cbc642b3b3991c9fc3564b05cd390e32e797f3fc6f24`）中的未改动组件；`tools/auto-resume` 使用本版重新冻结并自检通过的精简版 `AI一手续跑后台`。
+
 ## 2026-12-12：Windows 0.4.14 发布（修复 Tibo 重置预告识别、北京时间换算与显眼预告提醒）
 
 面向 Windows 端发布 `0.4.14`，解决 Tibo 2026-12-12 `Reset lands by 8pm PST` 推文误判为「待核实」、未换算北京时间及预告提示不够显眼的问题：

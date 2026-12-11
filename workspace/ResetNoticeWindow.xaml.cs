@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -54,8 +55,8 @@ public partial class ResetNoticeWindow : Window
             PauseButton.Visibility = Visibility.Collapsed;
         }
         NoticeExcerpt.Text = chinese.Description + (chinese.TimeNote.Length > 0 ? "\n" + chinese.TimeNote : "");
-        MaxHeight = Math.Max(300, SystemParameters.WorkArea.Height - 48);
-        Width = Math.Min(520, Math.Max(320, SystemParameters.WorkArea.Width - 32));
+        MaxHeight = Math.Max(320, SystemParameters.WorkArea.Height - 48);
+        Width = Math.Min(548, Math.Max(348, SystemParameters.WorkArea.Width - 32));
         Loaded += (_, _) => DismissButton.Focus();
     }
 
@@ -65,7 +66,7 @@ public partial class ResetNoticeWindow : Window
     {
         if (busy || PauseSucceeded) return;
         busy = true;
-        PauseButton.IsEnabled = DismissButton.IsEnabled = false;
+        PauseButton.IsEnabled = DismissButton.IsEnabled = CloseButton.IsEnabled = false;
         PauseButton.Content = "正在关闭…";
         NoticeResultCard.Visibility = Visibility.Collapsed;
         try
@@ -86,7 +87,7 @@ public partial class ResetNoticeWindow : Window
         {
             busy = false;
             PauseButton.IsEnabled = !PauseSucceeded;
-            DismissButton.IsEnabled = true;
+            DismissButton.IsEnabled = CloseButton.IsEnabled = true;
             NoticeResultCard.Visibility = Visibility.Visible;
         }
     }
@@ -129,6 +130,8 @@ public partial class ResetNoticeWindow : Window
     }
 
     private void DismissClick(object sender, RoutedEventArgs args) { if (!busy) Close(); }
+    private void DialogKeyDown(object sender, KeyEventArgs args) { if (args.Key == Key.Escape && !busy) { args.Handled = true; Close(); } }
+    private void HeaderMouseDown(object sender, MouseButtonEventArgs args) { if (args.ChangedButton == MouseButton.Left && args.ButtonState == MouseButtonState.Pressed) { try { DragMove(); } catch (InvalidOperationException) { } } }
     private void OnClosing(object? sender, CancelEventArgs args) { if (busy) args.Cancel = true; }
     private void OpenOriginalClick(object sender, RoutedEventArgs args)
     {

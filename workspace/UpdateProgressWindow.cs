@@ -32,6 +32,9 @@ internal sealed class UpdateProgressWindow : IDisposable
         Window = new Window { Title = "AI一手工具箱 · 更新", Icon = BrandAssets.LoadWindowIcon(), Content = panel,
             Width = 470, Height = 230, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterScreen,
             FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI") };
+        Window.SetResourceReference(Window.BackgroundProperty, "SurfaceCard");
+        Window.SetResourceReference(Window.ForegroundProperty, "InkPrimary");
+        NativeMethods.ApplyThemeTitleBar(Window);
         Window.Closing += OnClosing;
         timer.Tick += (_, _) => elapsed.Text = $"已用 {ElapsedSeconds} 秒，完成后自动打开。";
         timer.Start();

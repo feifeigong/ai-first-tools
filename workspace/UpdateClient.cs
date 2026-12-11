@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 namespace AIFirst.Workspace;
 
 internal sealed record UpdateAsset(string Name, string Url, long Size, string Digest);
-internal sealed record UpdateRelease(string Version, UpdateAsset Installer, UpdateAsset Portable, UpdateAsset Checksums);
+internal sealed record UpdateRelease(string Version, UpdateAsset Installer, UpdateAsset Portable, UpdateAsset Checksums, UpdateAsset? Core = null);
 
 internal sealed class UpdateClient : IDisposable
 {
@@ -71,7 +71,20 @@ internal sealed class UpdateClient : IDisposable
                     ValidateAsset(asset, version, name);
                     return asset;
                 }
-                latest = new UpdateRelease(version, Asset("AI-First-Tools-Setup-" + version + ".exe"), Asset("AI-First-Tools-Portable-" + version + "-win-x64.zip"), Asset("SHA256SUMS.txt"));
+                UpdateAsset? OptionalAsset(string name)
+                {
+                    var matches = release.GetProperty("assets").EnumerateArray().Where(asset => asset.GetProperty("name").GetString() == name).ToArray();
+                    if (matches.Length == 0) return null;
+                    if (matches.Length != 1) throw new InvalidDataException("更新包缺失或重复。");
+                    var data = matches[0];
+                    if (data.GetProperty("state").GetString() != "uploaded") throw new InvalidDataException("更新尚未上传完成。");
+                    var digest = data.GetProperty("digest").GetString() ?? "";
+                    if (!digest.StartsWith("sha256:", StringComparison.Ordinal)) throw new InvalidDataException("更新缺少校验值。");
+                    var asset = new UpdateAsset(name, data.GetProperty("browser_download_url").GetString() ?? "", data.GetProperty("size").GetInt64(), digest[7..]);
+                    ValidateAsset(asset, version, name);
+                    return asset;
+                }
+                latest = new UpdateRelease(version, Asset("AI-First-Tools-Setup-" + version + ".exe"), Asset("AI-First-Tools-Portable-" + version + "-win-x64.zip"), Asset("SHA256SUMS.txt"), OptionalAsset("AI-First-Tools-Core-" + version + "-win-x64.zip"));
             }
             catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or FormatException or ArgumentException or KeyNotFoundException or OverflowException) { }
         }
@@ -151,7 +164,10 @@ internal sealed class UpdateClient : IDisposable
 
     internal async Task DownloadAsync(UpdateRelease release, UpdateAsset asset, string destination, IProgress<double>? progress, CancellationToken cancellation)
     {
-        ValidateAsset(asset, release.Version, asset == release.Installer ? "AI-First-Tools-Setup-" + release.Version + ".exe" : "AI-First-Tools-Portable-" + release.Version + "-win-x64.zip");
+        var expectedName = asset == release.Installer ? "AI-First-Tools-Setup-" + release.Version + ".exe"
+            : asset == release.Core ? "AI-First-Tools-Core-" + release.Version + "-win-x64.zip"
+            : "AI-First-Tools-Portable-" + release.Version + "-win-x64.zip";
+        ValidateAsset(asset, release.Version, expectedName);
         ValidateAsset(release.Checksums, release.Version, "SHA256SUMS.txt");
         if (release.Checksums.Size > 65536) throw new InvalidDataException("校验文件过大。");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);

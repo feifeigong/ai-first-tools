@@ -45,11 +45,11 @@ def bundled_codex() -> Path | None:
     if sys.platform == 'darwin':
         triple = 'aarch64-apple-darwin' if platform.machine() == 'arm64' else 'x86_64-apple-darwin'
         candidate = Path(sys._MEIPASS) / 'auto-resume-native' / 'vendor' / triple / 'bin/codex'
-    else:
-        candidate = Path(sys._MEIPASS) / "bin" / "vendor" / "x86_64-pc-windows-msvc" / "bin" / "codex.exe"
-    if not candidate.is_file():
-        raise FileNotFoundError("工具箱的续跑组件不完整，请重新安装完整工具箱。")
-    return candidate
+        if not candidate.is_file():
+            raise FileNotFoundError("工具箱的续跑组件不完整，请重新安装完整工具箱。")
+        return candidate
+    candidate = Path(sys._MEIPASS) / "bin" / "vendor" / "x86_64-pc-windows-msvc" / "bin" / "codex.exe"
+    return candidate if candidate.is_file() else None
 
 
 def resolve_codex_command(explicit: str | None = None) -> list[str]:
@@ -82,7 +82,7 @@ def resolve_codex_command(explicit: str | None = None) -> list[str]:
     if mac_codex_app.exists():
         return [str(mac_codex_app)]
 
-    raise FileNotFoundError("找不到 codex 可执行文件，请把 Codex CLI 加入 PATH，或设置 CODEX_BIN")
+    raise FileNotFoundError("未在本机找到 Codex CLI，请先安装 Codex（如 npm i -g @openai/codex 或 Codex 桌面版），或设置 CODEX_BIN 后再试。")
 
 
 def _npm_root() -> Path:
@@ -92,10 +92,15 @@ def _npm_root() -> Path:
 def _find_native_codex() -> str | None:
     if sys.platform != "win32":
         return None
+    local_app_data = Path(os.environ.get("LOCALAPPDATA") or (home_dir() / "AppData" / "Local"))
+    program_files = Path(os.environ.get("ProgramFiles") or r"C:\Program Files")
     roots = [
         _npm_root() / "node_modules" / "@openai" / "codex",
         _npm_root() / "node_modules" / "@openai" / "codex-win32-x64",
         _npm_root() / "node_modules" / "@openai" / "codex-win32-arm64",
+        local_app_data / "pnpm" / "global" / "5" / "node_modules" / "@openai" / "codex",
+        home_dir() / ".bun" / "install" / "global" / "node_modules" / "@openai" / "codex",
+        home_dir() / ".bun" / "install" / "global" / "node_modules" / "@openai" / "codex-win32-x64",
     ]
     triples = ("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc")
     for root in roots:
@@ -103,6 +108,31 @@ def _find_native_codex() -> str | None:
             candidate = root / "vendor" / triple / "bin" / "codex.exe"
             if candidate.exists():
                 return str(candidate)
+    direct_candidates = [
+        local_app_data / "AI一手工具工作台" / "codex-runtime" / "codex.exe",
+        local_app_data / "Programs" / "Codex" / "resources" / "codex.exe",
+        local_app_data / "Microsoft" / "WindowsApps" / "codex.exe",
+    ]
+    for candidate in direct_candidates:
+        if candidate.is_file():
+            return str(candidate)
+    # Codex Desktop (Microsoft Store / MSIX) & official IDE extensions ship native codex.exe.
+    glob_roots = [
+        (program_files / "WindowsApps", "OpenAI.Codex*/app/resources/codex.exe"),
+        (home_dir() / ".vscode" / "extensions", "openai.chatgpt-*/bin/windows-x86_64/codex.exe"),
+        (home_dir() / ".cursor" / "extensions", "openai.chatgpt-*/bin/windows-x86_64/codex.exe"),
+        (home_dir() / ".antigravity" / "extensions", "openai.chatgpt-*/bin/windows-x86_64/codex.exe"),
+    ]
+    for base, pattern in glob_roots:
+        try:
+            if not base.is_dir():
+                continue
+            matches = sorted(base.glob(pattern), reverse=True)
+            for match in matches:
+                if match.is_file():
+                    return str(match)
+        except OSError:
+            continue
     return None
 
 

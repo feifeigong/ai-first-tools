@@ -50,6 +50,9 @@ def validated_assets(root: Path, version: str) -> list[Path]:
             raise ValueError('Packaged main-session identity and submission checks did not pass')
     assets = [root / "release" / f"AI-First-Tools-Setup-{version}.exe",
               root / "release" / f"AI-First-Tools-Portable-{version}-win-x64.zip"]
+    core_asset = root / "release" / f"AI-First-Tools-Core-{version}-win-x64.zip"
+    if tuple(map(int, version.split('.'))) >= (0, 4, 15) and core_asset.is_file():
+        assets.append(core_asset)
     if tuple(map(int, version.split('.'))) >= (0,3,24):
         memory = json.loads((root/'windows/memory-package-test.json').read_text(encoding='utf-8-sig'))
         results = {item['name']: item.get('passed') for item in memory.get('checks', [])}
@@ -66,7 +69,8 @@ def validated_assets(root: Path, version: str) -> list[Path]:
                 audit = json.loads((root / 'windows' / filename).read_text(encoding='utf-8-sig'))
             except (OSError, ValueError) as error:
                 raise ValueError('Full update pipeline reports missing') from error
-            if audit.get('passed') is not True or audit.get('fullPayloadBytes', 0) < 500_000_000 or any(audit.get(field) is not True for field in fields):
+            min_payload = 100_000_000 if tuple(map(int, version.split('.'))) >= (0, 4, 15) else 500_000_000
+            if audit.get('passed') is not True or audit.get('fullPayloadBytes', 0) < min_payload or any(audit.get(field) is not True for field in fields):
                 raise ValueError('Full update pipeline reports did not pass')
         guard = json.loads((root / 'windows/copilot-refresh-test.json').read_text(encoding='utf-8-sig'))
         if any(guard.get(field) is not True for field in ('passed', 'draftDetected', 'emptyAccepted')):

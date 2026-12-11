@@ -240,6 +240,7 @@ internal static class AutoResumeTests
             var calls = 0;
             var item = new ResetNewsItem("synthetic-reset-3", "Codex 重置消息", "Synthetic test only.", "announced", DateTimeOffset.Parse("2026-10-22T06:20:00Z"), "https://x.com/thsottiaux/status/12347");
             var notice = new ResetNoticeWindow(item, () => { calls++; return Task.FromResult(true); });
+            require(notice.WindowStyle == WindowStyle.None && notice.AllowsTransparency);
             require(((TextBlock)notice.FindName("NoticeGuidance")).Text.Contains("不代表你的额度已经到账"));
             notice.Close();
             require(calls == 0 && !notice.PauseSucceeded);

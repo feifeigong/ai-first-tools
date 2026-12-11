@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Package,[Parameter(Mandatory)][string]$Setup,[Parameter(Mandatory)][string]$Output,[Parameter(Mandatory)][string]$Report)
+﻿param([Parameter(Mandatory)][string]$Package,[Parameter(Mandatory)][string]$Setup,[Parameter(Mandatory)][string]$Output,[Parameter(Mandatory)][string]$Report)
 $ErrorActionPreference='Stop'
 $Package=(Resolve-Path -LiteralPath $Package).Path
 $Setup=(Resolve-Path -LiteralPath $Setup).Path
@@ -39,7 +39,11 @@ public static class StageAudit {
         ((Task)runner.GetMethod("StageInstallerAsync",flags).Invoke(null,new object[]{download,job,version,CancellationToken.None})).GetAwaiter().GetResult();
         var prepareMs=timer.ElapsedMilliseconds;
         timer.Restart();
-        var changed=(System.Collections.Generic.List<string>)package.GetMethod("Apply",flags).Invoke(null,new object[]{target,Path.Combine(job,"staged"),Path.Combine(job,"backup"),null,null,true});
+        var apply=package.GetMethod("Apply",flags);
+        var applyArgs=apply.GetParameters().Length==7
+            ? new object[]{target,Path.Combine(job,"staged"),Path.Combine(job,"backup"),null,null,true,false}
+            : new object[]{target,Path.Combine(job,"staged"),Path.Combine(job,"backup"),null,null,true};
+        var changed=(System.Collections.Generic.List<string>)apply.Invoke(null,applyArgs);
         return new { prepareMs,applyMs=timer.ElapsedMilliseconds,changedFiles=changed.Count };
     }
 }

@@ -14,7 +14,7 @@ using Microsoft.Win32;
 
 namespace AIFirst.Workspace;
 
-internal sealed record UpdatePlan(string Target, int ParentId, long ParentStarted, string PreviousVersion, string Version, bool Installed, string PackageName, long PackageSize, string PackageHash, string? Configuration = null, string? Tool = null, bool StagedInstaller = false);
+internal sealed record UpdatePlan(string Target, int ParentId, long ParentStarted, string PreviousVersion, string Version, bool Installed, string PackageName, long PackageSize, string PackageHash, string? Configuration = null, string? Tool = null, bool StagedInstaller = false, bool CoreUpdate = false);
 
 internal static class UpdateRunner
 {
@@ -51,15 +51,45 @@ internal static class UpdateRunner
         UpdatePackage.EnsureNoLinks(job);
         Directory.CreateDirectory(job);
         var installed = IsInstalled(target);
-        var asset = installed ? release.Installer : release.Portable;
+        var useCore = false;
+        UpdateAsset asset = installed ? release.Installer : release.Portable;
+        var staged = Path.Combine(job, "staged");
+        if (release.Core is { } coreAsset)
+        {
+            var corePackage = Path.Combine(job, coreAsset.Name);
+            try
+            {
+                await client.DownloadAsync(release, coreAsset, corePackage, progress, cancellation);
+                progress.Report(-1);
+                var matched = await Task.Run(() => UpdatePackage.ExtractCore(corePackage, staged, target, release.Version, cancellation), cancellation);
+                if (matched is not null)
+                {
+                    useCore = true;
+                    asset = coreAsset;
+                }
+            }
+            catch (Exception exception) when (exception is InvalidDataException or IOException)
+            {
+                useCore = false;
+            }
+            if (!useCore)
+            {
+                if (Directory.Exists(staged)) Directory.Delete(staged, true);
+                if (File.Exists(corePackage)) File.Delete(corePackage);
+                progress.Report(0);
+            }
+        }
         var package = Path.Combine(job, asset.Name);
-        await client.DownloadAsync(release, asset, package, progress, cancellation);
-        progress.Report(-1);
-        if (installed) await StageInstallerAsync(package, job, release.Version, cancellation);
+        if (!useCore)
+        {
+            await client.DownloadAsync(release, asset, package, progress, cancellation);
+            progress.Report(-1);
+            if (installed) await StageInstallerAsync(package, job, release.Version, cancellation);
+        }
         await Task.Run(() =>
         {
             cancellation.ThrowIfCancellationRequested();
-            if (!installed) UpdatePackage.Extract(package, Path.Combine(job, "staged"), release.Version, cancellation);
+            if (!useCore && !installed) UpdatePackage.Extract(package, staged, release.Version, cancellation);
             var runner = Path.Combine(job, "runner");
             Directory.CreateDirectory(runner);
             foreach (var file in existing.Files.Where(IsRunnerFile))
@@ -72,7 +102,7 @@ internal static class UpdateRunner
                 File.Copy(source, destination);
             }
             using var parent = Process.GetCurrentProcess();
-            var plan = new UpdatePlan(target, parent.Id, parent.StartTime.ToUniversalTime().Ticks, existing.Version, release.Version, installed, asset.Name, asset.Size, asset.Digest, configuration, tool, installed);
+            var plan = new UpdatePlan(target, parent.Id, parent.StartTime.ToUniversalTime().Ticks, existing.Version, release.Version, installed, asset.Name, asset.Size, asset.Digest, configuration, tool, installed && !useCore, useCore);
             File.WriteAllText(Path.Combine(job, "plan.json"), JsonSerializer.Serialize(plan, UpdatePackage.Json));
         }, cancellation);
         return job;
@@ -147,8 +177,10 @@ internal static class UpdateRunner
         UpdatePackage.Read(plan.Target, plan.PreviousVersion);
         CheckExecutableVersion(plan.Target, plan.PreviousVersion);
         if (!File.Exists(UpdatePackage.Resolve(plan.Target, UpdatePackage.AppExecutable)) || plan.Installed != IsInstalled(plan.Target)) throw new InvalidDataException("工具箱位置已改变，请重新下载更新。");
-        if (plan.StagedInstaller && !plan.Installed) throw new InvalidDataException("更新安装方式不匹配。");
-        var name = plan.Installed ? "AI-First-Tools-Setup-" + plan.Version + ".exe" : "AI-First-Tools-Portable-" + plan.Version + "-win-x64.zip";
+        if (plan.StagedInstaller && (!plan.Installed || plan.CoreUpdate)) throw new InvalidDataException("更新安装方式不匹配。");
+        var name = plan.CoreUpdate ? "AI-First-Tools-Core-" + plan.Version + "-win-x64.zip"
+            : plan.Installed ? "AI-First-Tools-Setup-" + plan.Version + ".exe"
+            : "AI-First-Tools-Portable-" + plan.Version + "-win-x64.zip";
         UpdateClient.ValidateAsset(new UpdateAsset(plan.PackageName, UpdateClient.Repository + "/releases/download/v" + plan.Version + "/" + plan.PackageName, plan.PackageSize, plan.PackageHash), plan.Version, name);
         UpdatePackage.Verify(UpdatePackage.Resolve(job, name), plan.PackageSize, plan.PackageHash);
         if (plan.Configuration is not null && !Path.IsPathFullyQualified(plan.Configuration)) throw new InvalidDataException("开发配置位置无效。");
@@ -202,7 +234,7 @@ internal static class UpdateRunner
                     running.Dispose();
                     throw new InvalidOperationException("请先关闭其他工具箱窗口，再更新。");
                 }
-                if (plan.Installed && !plan.StagedInstaller)
+                if (plan.Installed && !plan.StagedInstaller && !plan.CoreUpdate)
                 {
                     var old = UpdatePackage.Read(plan.Target, plan.PreviousVersion);
                     Stage(3, "备份当前版本");
@@ -244,7 +276,7 @@ internal static class UpdateRunner
                     Stage(3, "校验与备份程序");
                     UpdatePackage.Read(staged, plan.Version);
                     CheckExecutableVersion(staged, plan.Version);
-                    var written = UpdatePackage.Apply(plan.Target, staged, backup, phase: label => Stage(label == "备份当前版本" ? 3 : 4, label), installed: plan.Installed);
+                    var written = UpdatePackage.Apply(plan.Target, staged, backup, phase: label => Stage(label == "备份当前版本" ? 3 : 4, label), installed: plan.Installed, coreOverlay: plan.CoreUpdate);
                     Stage(5, "核对新版本文件");
                     try
                     {

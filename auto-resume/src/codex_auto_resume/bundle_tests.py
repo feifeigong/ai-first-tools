@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from .app_server import AppServerClient
-from .paths import bundled_codex
+from .paths import bundled_codex, resolve_codex_command
 from .procutil import hidden_popen
 
 
@@ -38,7 +38,17 @@ def run(report: Path) -> int:
         codex_home = Path(env["CODEX_HOME"])
         codex_home.mkdir()
         (codex_home / "config.toml").write_text('cli_auth_credentials_store = "file"\n[features]\nplugins = false\n', encoding="utf-8")
-        check("Frozen Python and package-native Codex exist", lambda: require(getattr(sys, "frozen", False) and bundled_codex().is_file()))
+        packaged_codex = bundled_codex()
+        check("Frozen Python runtime is packaged", lambda: require(getattr(sys, "frozen", False)))
+        if packaged_codex is not None:
+            check("Package-native Codex exists", lambda: require(packaged_codex.is_file()))
+        else:
+            def system_codex_resolution():
+                synthetic = root / "codex-cli" / "codex.exe"
+                synthetic.parent.mkdir(parents=True, exist_ok=True)
+                synthetic.write_bytes(b"synthetic")
+                require(resolve_codex_command(str(synthetic)) == [str(synthetic)])
+            check("Slim frozen runtime resolves system Codex without bundled vendor binary", system_codex_resolution)
         def credit_boundary():
             from .quota import QuotaSnapshot, QuotaWindow, should_redeem_weekly_reset
             for used, expected in ((99.0, False), (99.9, False), (100.0, True)):
@@ -55,21 +65,22 @@ def run(report: Path) -> int:
             require(audit() == dict.fromkeys(("mainSessionIdentityFiltering", "unknownSessionIdentityRejected",
                                               "continuedSessionBlockedAtSubmission"), True))
         check("Frozen main-session identity and final submission safety", session_safety)
-        def native_version():
-            process = hidden_popen([str(bundled_codex()), "--version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-            output, _ = process.communicate(timeout=20)
-            require(process.returncode == 0 and b"codex" in output.lower())
-        check("Native Codex runs without external Python Node or CLI", native_version)
-        def native_ephemeral():
-            process = hidden_popen([str(bundled_codex()), 'exec', '--help'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-            output, _ = process.communicate(timeout=20)
-            require(process.returncode == 0 and all(flag in output for flag in (b'--ephemeral', b'--ignore-user-config', b'--sandbox', b'--json')))
-        check("Native Codex supports the isolated ephemeral request flags without model requests", native_ephemeral)
-        def isolated_bridge():
-            with AppServerClient([str(bundled_codex())], env=env, timeout=20) as client:
-                result = client.request("account/read", {"refreshToken": False})
-                require(result.get("account") is None)
-        check("Native app-server handshakes with an isolated signed-out profile", isolated_bridge)
+        if packaged_codex is not None:
+            def native_version():
+                process = hidden_popen([str(packaged_codex), "--version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+                output, _ = process.communicate(timeout=20)
+                require(process.returncode == 0 and b"codex" in output.lower())
+            check("Native Codex runs without external Python Node or CLI", native_version)
+            def native_ephemeral():
+                process = hidden_popen([str(packaged_codex), 'exec', '--help'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+                output, _ = process.communicate(timeout=20)
+                require(process.returncode == 0 and all(flag in output for flag in (b'--ephemeral', b'--ignore-user-config', b'--sandbox', b'--json')))
+            check("Native Codex supports the isolated ephemeral request flags without model requests", native_ephemeral)
+            def isolated_bridge():
+                with AppServerClient([str(packaged_codex)], env=env, timeout=20) as client:
+                    result = client.request("account/read", {"refreshToken": False})
+                    require(result.get("account") is None)
+            check("Native app-server handshakes with an isolated signed-out profile", isolated_bridge)
         def background_lifecycle():
             state = Path(env["LOCALAPPDATA"]) / "vibcoding" / "codex-auto-resume"
             state.mkdir(parents=True)

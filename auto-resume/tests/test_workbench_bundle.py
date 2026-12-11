@@ -23,6 +23,18 @@ class WorkbenchBundleTests(unittest.TestCase):
             with patch('sys.platform','win32'), patch('sys.frozen', True, create=True), patch('sys._MEIPASS', str(root), create=True):
                 self.assertEqual(resolve_codex_command('external-cli-that-must-not-run'), [str(executable)])
 
+    def test_slim_frozen_windows_runtime_falls_back_to_system_codex(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            meipass = root / 'meipass'
+            meipass.mkdir()
+            npm_codex = root / 'appdata' / 'npm' / 'node_modules' / '@openai' / 'codex' / 'vendor' / 'x86_64-pc-windows-msvc' / 'bin' / 'codex.exe'
+            npm_codex.parent.mkdir(parents=True)
+            npm_codex.write_bytes(b'synthetic system codex')
+            env = {'APPDATA': str(root / 'appdata'), 'LOCALAPPDATA': str(root / 'local'), 'CODEX_BIN': ''}
+            with patch('sys.platform', 'win32'), patch('sys.frozen', True, create=True), patch('sys._MEIPASS', str(meipass), create=True), patch.dict('os.environ', env, clear=False):
+                self.assertEqual(resolve_codex_command(), [str(npm_codex)])
+
     def test_frozen_startup_has_separate_preference_from_legacy_service(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings = Path(temporary) / 'AI一手工具工作台'

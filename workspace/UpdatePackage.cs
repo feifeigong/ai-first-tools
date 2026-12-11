@@ -111,13 +111,63 @@ internal static class UpdatePackage
         return manifest;
     }
 
-    internal static List<string> Apply(string target, string staged, string backup, Action<int>? checkpoint = null, Action<string>? phase = null, bool installed = false)
+    internal static PackageManifest? ExtractCore(string archive, string destination, string target, string version, CancellationToken cancellation)
+    {
+        EnsureNoLinks(destination);
+        if (Directory.Exists(destination)) throw new InvalidDataException("更新暂存目录已存在。");
+        using var zip = ZipFile.OpenRead(archive);
+        if (zip.Entries.Count > 10000) throw new InvalidDataException("增量更新包过大。");
+        const string prefix = "AI-First-Tools/";
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var extractedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long total = 0;
+        foreach (var entry in zip.Entries)
+        {
+            if (entry.FullName == prefix) continue;
+            if (!entry.FullName.StartsWith(prefix, StringComparison.Ordinal) || ((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000) throw new InvalidDataException("增量更新包包含外部文件或链接。");
+            var relative = entry.FullName[prefix.Length..].TrimEnd('/');
+            Resolve(destination, relative);
+            if (!paths.Add(relative) || entry.Length > 256L * 1024 * 1024 || (total += entry.Length) > 512L * 1024 * 1024) throw new InvalidDataException("增量更新包包含重复文件或过大文件。");
+        }
+        Directory.CreateDirectory(destination);
+        foreach (var entry in zip.Entries.Where(entry => entry.FullName != prefix && !entry.FullName.EndsWith('/')))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var relative = entry.FullName[prefix.Length..];
+            var path = Resolve(destination, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            entry.ExtractToFile(path);
+            if (!relative.Equals(ManifestName, StringComparison.OrdinalIgnoreCase)) extractedFiles.Add(relative);
+        }
+        var manifest = Read(destination, version);
+        var manifestByPath = manifest.Files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
+        if (!extractedFiles.Contains(AppExecutable) || extractedFiles.Any(path => !manifestByPath.ContainsKey(path)))
+            throw new InvalidDataException("增量更新包与程序清单不一致。");
+        foreach (var relative in extractedFiles)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var file = manifestByPath[relative];
+            Verify(Resolve(destination, relative), file.Size, file.Sha256);
+        }
+        foreach (var file in manifest.Files)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (extractedFiles.Contains(file.Path)) continue;
+            var current = Resolve(target, file.Path);
+            if (!File.Exists(current)) return null;
+            try { Verify(current, file.Size, file.Sha256); }
+            catch (Exception exception) when (exception is InvalidDataException or IOException) { return null; }
+        }
+        return manifest;
+    }
+
+    internal static List<string> Apply(string target, string staged, string backup, Action<int>? checkpoint = null, Action<string>? phase = null, bool installed = false, bool coreOverlay = false)
     {
         var previous = Read(target);
         var next = Read(staged);
         if (UpdateClient.ParseVersion(next.Version) <= UpdateClient.ParseVersion(previous.Version)) throw new InvalidDataException("不能降级或重复更新。");
         var oldPaths = previous.Files.Select(file => file.Path).Append(ManifestName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (installed) oldPaths.Add("Uninstall.exe");
+        if (installed && !coreOverlay) oldPaths.Add("Uninstall.exe");
         var unchanged = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var adopted = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var errors = new ConcurrentQueue<Exception>();
@@ -125,7 +175,16 @@ internal static class UpdatePackage
         {
             try
             {
-                Verify(Resolve(staged, file.Path), file.Size, file.Sha256);
+                var stagedPath = Resolve(staged, file.Path);
+                if (coreOverlay && !File.Exists(stagedPath))
+                {
+                    var currentUnchanged = Resolve(target, file.Path);
+                    if (!File.Exists(currentUnchanged)) throw new InvalidDataException("增量更新缺少未改动文件，请重新检查更新。");
+                    Verify(currentUnchanged, file.Size, file.Sha256);
+                    unchanged.TryAdd(file.Path, true);
+                    return;
+                }
+                Verify(stagedPath, file.Size, file.Sha256);
                 // Compare actual bytes, not just two manifests: repair locally
                 // damaged files and retain rollback for every file we do replace.
                 var current = Resolve(target, file.Path);

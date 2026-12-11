@@ -51,6 +51,21 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)] internal static extern bool PostMessage(IntPtr window, uint message, IntPtr first, IntPtr second);
     [DllImport("user32.dll")] internal static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
     [DllImport("user32.dll")] internal static extern bool AreDpiAwarenessContextsEqual(IntPtr first, IntPtr second);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    internal static void ApplyThemeTitleBar(System.Windows.Window window)
+    {
+        void Sync()
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            var dark = ThemeManager.IsDark ? 1 : 0;
+            if (DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int)) != 0)
+                _ = DwmSetWindowAttribute(hwnd, 19, ref dark, sizeof(int));
+        }
+        window.SourceInitialized += (_, _) => Sync();
+        Sync();
+    }
 
     internal static void ApplyWorkArea(ref MinMaxInfo limits, Rectangle monitor, Rectangle workArea)
     {

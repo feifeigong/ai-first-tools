@@ -55,7 +55,7 @@ def check(package: Path):
     engine = (mover_dirs[0] if mover_dirs else package / "tools" / "dialog-mover-v0.3") / "_internal" / "bin"
     if not (engine / "AI一手记忆服务.exe").is_file():
         errors.append("Missing bundled memory retrieval service")
-    for relative in ("tools/auto-resume/AI一手续跑后台.exe", "tools/auto-resume/_internal/python313.dll", "tools/auto-resume/_internal/bin/vendor/x86_64-pc-windows-msvc/bin/codex.exe", "assets/auto-resume-bundled.ps1", "THIRD-PARTY-LICENSES/Codex-LICENSE.txt", "THIRD-PARTY-LICENSES/Codex-NOTICE.txt", "THIRD-PARTY-LICENSES/Codex-runtime.json"):
+    for relative in ("tools/auto-resume/AI一手续跑后台.exe", "tools/auto-resume/_internal/python313.dll", "assets/auto-resume-bundled.ps1"):
         if not (package / relative).is_file():
             errors.append("Missing bundled auto-resume dependency: " + relative)
     for name in ("txcript.exe", "MSVCP140.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll"):

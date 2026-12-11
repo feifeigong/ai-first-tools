@@ -25,8 +25,9 @@ if __name__ == "__main__":
         raise SystemExit(request_stop())
     if getattr(sys, "frozen", False):
         native = Path(sys._MEIPASS) / "bin"
-        os.environ["CODEX_MANAGED_PACKAGE_ROOT"] = str(native)
-        os.environ["PATH"] = str(native / "vendor" / "x86_64-pc-windows-msvc" / "codex-path") + os.pathsep + os.environ.get("PATH", "")
+        if native.is_dir():
+            os.environ["CODEX_MANAGED_PACKAGE_ROOT"] = str(native)
+            os.environ["PATH"] = str(native / "vendor" / "x86_64-pc-windows-msvc" / "codex-path") + os.pathsep + os.environ.get("PATH", "")
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w")
     if sys.stderr is None:

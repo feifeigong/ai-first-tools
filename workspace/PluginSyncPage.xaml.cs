@@ -1125,6 +1125,7 @@ internal sealed class PluginTokenDialog : Window
         FontSize = 13;
         SetResourceReference(BackgroundProperty, "SurfaceCard");
         SetResourceReference(ForegroundProperty, "InkPrimary");
+        NativeMethods.ApplyThemeTitleBar(this);
 
         var root = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
 

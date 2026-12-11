@@ -455,6 +455,78 @@ internal static class UpdateSelfTests
             Wait(client.DownloadAsync(release, release.Installer, destination, null, CancellationToken.None));
             require(packageAttempts == 2 && File.ReadAllBytes(destination).AsSpan().SequenceEqual(payload));
         });
+        check("Updater selects optional Core delta zip, applies unchanged-file overlay, and falls back when a non-core file differs", () =>
+        {
+            var ver = "0.4.16";
+            var relNode = JsonSerializer.SerializeToNode(Release(ver))!;
+            var coreName = "AI-First-Tools-Core-" + ver + "-win-x64.zip";
+            relNode["assets"]!.AsArray().Add(JsonSerializer.SerializeToNode(new
+            {
+                name = coreName,
+                state = "uploaded",
+                browser_download_url = UpdateClient.Repository + "/releases/download/v" + ver + "/" + coreName,
+                size = 123,
+                digest = "sha256:" + digest
+            }));
+            var selected = UpdateClient.SelectRelease("[" + relNode.ToJsonString() + "]", "0.4.15");
+            require(selected is not null && selected.Core?.Name == coreName && selected.Core.Size == 123);
+
+            var work = Area("core-delta");
+            var targetDir = Path.Combine(work, "target");
+            var stagedDir = Path.Combine(work, "staged");
+            var backupDir = Path.Combine(work, "backup");
+            Directory.CreateDirectory(Path.Combine(targetDir, "tools", "auto-resume"));
+            Directory.CreateDirectory(Path.Combine(targetDir, "assets"));
+
+            var oldExe = Encoding.UTF8.GetBytes("exe-v0415");
+            var newExe = Encoding.UTF8.GetBytes("exe-v0416");
+            var runtimeBytes = Encoding.UTF8.GetBytes("unchanged-runtime-binary");
+            var obsoleteBytes = Encoding.UTF8.GetBytes("obsolete-old-asset");
+            File.WriteAllBytes(Path.Combine(targetDir, UpdatePackage.AppExecutable), oldExe);
+            File.WriteAllBytes(Path.Combine(targetDir, "tools", "auto-resume", "helper.dll"), runtimeBytes);
+            File.WriteAllBytes(Path.Combine(targetDir, "assets", "obsolete.txt"), obsoleteBytes);
+            File.WriteAllText(Path.Combine(targetDir, "user-note.txt"), "keep-me");
+            var prevManifest = new PackageManifest("0.4.15", new List<PackageFile>
+            {
+                new(UpdatePackage.AppExecutable, oldExe.Length, Hash(oldExe)),
+                new("tools/auto-resume/helper.dll", runtimeBytes.Length, Hash(runtimeBytes)),
+                new("assets/obsolete.txt", obsoleteBytes.Length, Hash(obsoleteBytes)),
+            });
+            File.WriteAllText(Path.Combine(targetDir, UpdatePackage.ManifestName), JsonSerializer.Serialize(prevManifest, UpdatePackage.Json));
+
+            var nextManifest = new PackageManifest(ver, new List<PackageFile>
+            {
+                new(UpdatePackage.AppExecutable, newExe.Length, Hash(newExe)),
+                new("tools/auto-resume/helper.dll", runtimeBytes.Length, Hash(runtimeBytes)),
+            });
+            var coreZip = Path.Combine(work, coreName);
+            using (var zip = ZipFile.Open(coreZip, ZipArchiveMode.Create))
+            {
+                void WriteEntry(string entryPath, byte[] bytes)
+                {
+                    var entry = zip.CreateEntry("AI-First-Tools/" + entryPath);
+                    using var s = entry.Open();
+                    s.Write(bytes, 0, bytes.Length);
+                }
+                WriteEntry(UpdatePackage.AppExecutable, newExe);
+                WriteEntry(UpdatePackage.ManifestName, Encoding.UTF8.GetBytes(JsonSerializer.Serialize(nextManifest, UpdatePackage.Json)));
+            }
+
+            // Matching non-core file -> ExtractCore succeeds and Apply upgrades only changed files
+            var extracted = UpdatePackage.ExtractCore(coreZip, stagedDir, targetDir, ver, CancellationToken.None);
+            require(extracted is not null && extracted.Version == ver);
+            var written = UpdatePackage.Apply(targetDir, stagedDir, backupDir, installed: true, coreOverlay: true);
+            require(File.ReadAllBytes(Path.Combine(targetDir, UpdatePackage.AppExecutable)).SequenceEqual(newExe));
+            require(File.ReadAllBytes(Path.Combine(targetDir, "tools", "auto-resume", "helper.dll")).SequenceEqual(runtimeBytes));
+            require(!File.Exists(Path.Combine(targetDir, "assets", "obsolete.txt")));
+            require(File.ReadAllText(Path.Combine(targetDir, "user-note.txt")) == "keep-me");
+            require(written.Contains(UpdatePackage.AppExecutable) && !written.Contains("tools/auto-resume/helper.dll"));
+
+            // Modified non-core file in target -> ExtractCore returns null (automatic full-package fallback)
+            var mismatchStage = Path.Combine(work, "staged-mismatch");
+            File.WriteAllBytes(Path.Combine(targetDir, "tools", "auto-resume", "helper.dll"), Encoding.UTF8.GetBytes("different-version-binary"));
+            require(UpdatePackage.ExtractCore(coreZip, mismatchStage, targetDir, ver, CancellationToken.None) is null);
+        });
     }
 
     private sealed class FakeHttp : HttpMessageHandler

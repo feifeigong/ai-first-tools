@@ -15,9 +15,9 @@ Name "${APP}"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\AI First Tools"
 RequestExecutionLevel user
-; Independent deflate blocks avoid decoding the entire solid archive before
-; reaching a later file; updates stage this work while the old app is usable.
-SetCompressor zlib
+; Solid LZMA shrinks the Windows installer dramatically; routine in-app
+; upgrades download the tiny Core delta archive rather than unpacking setup.
+SetCompressor /SOLID lzma
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
 Icon "${ICON}"

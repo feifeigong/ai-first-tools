@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Version = '',
     [string]$Python = 'python',
     [string]$MoverPackage,
@@ -24,6 +24,7 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
     throw 'WebView2 bootstrapper signature must be valid and issued to Microsoft Corporation.'
 }
 if (!$SkipPublish) {
+    if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Recurse -Force }
     & dotnet publish (Join-Path $root 'workspace\AIFirst.Workspace.csproj') -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o $package
     if ($LASTEXITCODE) { throw 'Workspace publishing failed.' }
 }
@@ -47,9 +48,11 @@ foreach ($filename in @('LICENSE', 'NOTICE', 'README.md')) { Copy-Item -LiteralP
 Copy-Item -LiteralPath (Join-Path $root 'docs') -Destination $package -Recurse -Force
 & $Python (Join-Path $PSScriptRoot 'collect_licenses.py') --toc $AnalysisToc --package $package --nsis $NsisDirectory
 if ($LASTEXITCODE) { throw 'License collection failed.' }
-Copy-Item -LiteralPath (Join-Path $root 'auto-resume\bin\LICENSE') -Destination (Join-Path $package 'THIRD-PARTY-LICENSES\Codex-LICENSE.txt') -Force
-Copy-Item -LiteralPath (Join-Path $root 'auto-resume\bin\NOTICE') -Destination (Join-Path $package 'THIRD-PARTY-LICENSES\Codex-NOTICE.txt') -Force
-Copy-Item -LiteralPath (Join-Path $root 'auto-resume\codex-runtime.lock.json') -Destination (Join-Path $package 'THIRD-PARTY-LICENSES\Codex-runtime.json') -Force
+if (Test-Path -LiteralPath (Join-Path $targetResume '_internal\bin\vendor\x86_64-pc-windows-msvc\bin\codex.exe')) {
+    Copy-Item -LiteralPath (Join-Path $root 'auto-resume\bin\LICENSE') -Destination (Join-Path $package 'THIRD-PARTY-LICENSES\Codex-LICENSE.txt') -Force
+    Copy-Item -LiteralPath (Join-Path $root 'auto-resume\bin\NOTICE') -Destination (Join-Path $package 'THIRD-PARTY-LICENSES\Codex-NOTICE.txt') -Force
+    Copy-Item -LiteralPath (Join-Path $root 'auto-resume\codex-runtime.lock.json') -Destination (Join-Path $package 'THIRD-PARTY-LICENSES\Codex-runtime.json') -Force
+}
 if (!$CargoMetadata) {
     $CargoMetadata = Join-Path $artifacts 'cargo-metadata.json'
     & cargo metadata --manifest-path (Join-Path $root 'txcript\Cargo.toml') --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -LiteralPath $CargoMetadata -Encoding utf8
@@ -84,6 +87,31 @@ $setup = Join-Path $output "AI-First-Tools-Setup-$Version.exe"
 if ($LASTEXITCODE) { throw 'Installer compilation failed.' }
 $zip = Join-Path $output "AI-First-Tools-Portable-$Version-win-x64.zip"
 Compress-Archive -LiteralPath $package -DestinationPath $zip -CompressionLevel Optimal -Force
-$hashes = foreach ($file in @($setup, $zip)) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($file) }
+$coreZip = Join-Path $output "AI-First-Tools-Core-$Version-win-x64.zip"
+if (Test-Path -LiteralPath $coreZip) { Remove-Item -LiteralPath $coreZip -Force }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$coreArchive = [IO.Compression.ZipFile]::Open($coreZip, [IO.Compression.ZipArchiveMode]::Create)
+try {
+    $coreRootFiles = @(
+        'update-manifest.json',
+        'AI一手工具工作台.exe',
+        'AI一手工具箱.exe',
+        'AI一手工具工作台.dll',
+        'AI一手工具工作台.deps.json',
+        'AI一手工具工作台.runtimeconfig.json',
+        'README.md',
+        'LICENSE',
+        'NOTICE'
+    )
+    foreach ($file in Get-ChildItem -LiteralPath $package -Recurse -File | Sort-Object FullName) {
+        $rel = [IO.Path]::GetRelativePath($package, $file.FullName).Replace('\', '/')
+        $include = ($coreRootFiles -contains $rel) -or $rel.StartsWith('assets/', [StringComparison]::OrdinalIgnoreCase) -or $rel.StartsWith('docs/', [StringComparison]::OrdinalIgnoreCase)
+        if ($include) {
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($coreArchive, $file.FullName, "AI-First-Tools/$rel", [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    }
+}
+finally { $coreArchive.Dispose() }
+$hashes = foreach ($file in @($setup, $zip, $coreZip)) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($file) }
 [IO.File]::WriteAllLines((Join-Path $output 'SHA256SUMS.txt'), $hashes, [Text.UTF8Encoding]::new($false))
 Write-Output "Release artifacts: $output"
