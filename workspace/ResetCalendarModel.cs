@@ -13,9 +13,74 @@ internal sealed record ResetCalendarEvent(string Id, DateTime Date, DateTimeOffs
     internal bool IsGemini => string.Equals(Channel, "gemini", StringComparison.OrdinalIgnoreCase);
 }
 
+internal sealed record ActiveResetForecast(ResetNewsItem Item, ResetCalendarEvent CalendarEvent, ResetNewsPresentation Presentation,
+    string Headline, string HeroTime, string CountdownText, string PillText);
+
 internal static class ResetCalendarModel
 {
     internal static DateTime BeijingDate(DateTimeOffset time) => time.ToOffset(TimeSpan.FromHours(8)).Date;
+
+    internal static IReadOnlyList<ActiveResetForecast> ActiveForecasts(IEnumerable<ResetNewsItem> items, DateTimeOffset now)
+    {
+        var itemList = items.ToArray();
+        var itemMap = itemList.GroupBy(item => item.Id).ToDictionary(group => group.Key, group => group.First());
+        var allEvents = Events(itemList, now);
+        var today = BeijingDate(now);
+        return allEvents
+            .Where(e => (e.State == "upcoming" || (e.State == "undated" && now - e.PublishedAt <= TimeSpan.FromHours(36)))
+                && !allEvents.Any(other => other.Completed && other.Channel == e.Channel && other.PublishedAt > e.PublishedAt))
+            .GroupBy(e => e.Channel)
+            .Select(group => group.OrderByDescending(e => e.PublishedAt).First())
+            .OrderByDescending(e => e.PublishedAt)
+            .Select(e =>
+            {
+                var sourceItem = itemMap[e.Id];
+                var view = ResetNewsPresentation.From(sourceItem, now);
+                var headline = e.State == "upcoming" ? "等待额度重置生效" : "已发布重置预告，等待公布具体时间";
+                string heroTime;
+                if (view.ExpectedAt is { } target)
+                {
+                    var local = target.ToOffset(TimeSpan.FromHours(8));
+                    var dayLabel = local.Date == today ? "今天"
+                        : local.Date == today.AddDays(1) ? "明天"
+                        : local.ToString("M 月 d 日", CultureInfo.InvariantCulture);
+                    var approx = view.TimeText.Contains("约", StringComparison.Ordinal) ? "约 " : "";
+                    var bound = view.TimeText.EndsWith(" 前", StringComparison.Ordinal) ? " 前"
+                        : view.TimeText.EndsWith(" 后", StringComparison.Ordinal) ? " 后" : "";
+                    heroTime = $"预计 {approx}{dayLabel} {local.ToString("HH:mm", CultureInfo.InvariantCulture)}{bound}";
+                }
+                else
+                {
+                    heroTime = view.TimeNote.Contains("EOD", StringComparison.OrdinalIgnoreCase)
+                        ? "预计当天结束前（EOD）"
+                        : "具体时间待公布";
+                }
+
+                string countdownText;
+                if (view.ExpectedAt is { } exp && exp > now)
+                    countdownText = FormatCountdown(exp - now, "距预计时间还有 ");
+                else if (view.AlternativeAt is { } alt && alt > now)
+                    countdownText = FormatCountdown(alt - now, "按另一时区约还有 ");
+                else
+                    countdownText = "等待官方确认";
+
+                var shortTime = view.ExpectedAt is not null
+                    ? heroTime.Replace("预计 ", "", StringComparison.Ordinal)
+                    : (view.TimeNote.Contains("EOD", StringComparison.OrdinalIgnoreCase) ? "当天结束前" : "待定时间");
+                var pillText = $"{(e.IsGemini ? "Gemini" : "Codex")} 重置预告 · {shortTime}";
+                return new ActiveResetForecast(sourceItem, e, view, headline, heroTime, countdownText, pillText);
+            })
+            .ToArray();
+    }
+
+    private static string FormatCountdown(TimeSpan remaining, string prefix)
+    {
+        if (remaining.TotalHours >= 1)
+            return $"{prefix}{(int)remaining.TotalHours} 小时 {remaining.Minutes} 分";
+        if (remaining.TotalMinutes >= 1)
+            return $"{prefix}{Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes))} 分钟";
+        return "即将到达预计时间";
+    }
 
     internal static IReadOnlyList<ResetCalendarEvent> Events(IEnumerable<ResetNewsItem> items, DateTimeOffset now)
     {

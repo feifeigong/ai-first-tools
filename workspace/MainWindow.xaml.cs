@@ -79,7 +79,12 @@ public partial class MainWindow : Window
             resetNews = new ResetNewsService();
             resetWasEnabled = resetNews.Snapshot.Enabled;
             resetNews.Changed += ResetNewsChanged;
-            resetTimer.Tick += (_, _) => { resetNews.ReadCached(); _ = EnsureResetMonitorAsync(); };
+            resetTimer.Tick += (_, _) =>
+            {
+                resetNews.ReadCached();
+                UpdateResetForecastPill(resetNews.Snapshot);
+                _ = EnsureResetMonitorAsync();
+            };
         }
         VersionText.Text = "v" + UpdateClient.CurrentVersion + (App.IsDevelopmentPreview ? " · 本地预览" : "");
         Icon = BrandAssets.LoadWindowIcon();
@@ -91,6 +96,7 @@ public partial class MainWindow : Window
         ShowLogo(new BrandAssets(configuration).Load());
         UpdateThemeGlyph();
         ThemeManager.Changed += ThemeChanged;
+        if (resetNews is not null) UpdateResetForecastPill(resetNews.Snapshot);
         var packageVersion = typeof(App).Assembly.GetName().Version!.ToString(2);
         var bundled = toolOverride ?? Path.Combine(AppContext.BaseDirectory, "tools", "dialog-mover-v" + packageVersion, "对话搬家.exe");
         try
@@ -189,11 +195,34 @@ public partial class MainWindow : Window
     {
         if (released || Dispatcher.HasShutdownStarted) return;
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(() => ResetNewsChanged(value))); return; }
+        UpdateResetForecastPill(value);
         if (value.Enabled && !resetWasEnabled) lastResetStartAttempt = default;
         resetWasEnabled = value.Enabled;
         if (!suppressUpdates && !App.IsDevelopmentPreview) ResetMonitorHost.SyncAutostart(value.Enabled);
         if (value.Enabled) _ = EnsureResetMonitorAsync();
         else if (resetNews is not null) _ = ResetMonitorHost.StopAsync(resetNews.DataDirectory);
+    }
+
+    private void UpdateResetForecastPill(ResetNewsSnapshot value)
+    {
+        if (ResetForecastPill is null || ResetForecastPillText is null) return;
+        var active = value.Enabled ? ResetCalendarModel.ActiveForecasts(value.Items, DateTimeOffset.UtcNow) : Array.Empty<ActiveResetForecast>();
+        if (active.Count == 0)
+        {
+            ResetForecastPill.Visibility = Visibility.Collapsed;
+            return;
+        }
+        ResetForecastPillText.Text = active[0].PillText;
+        ResetForecastPill.ToolTip = $"{active[0].Headline}（{active[0].CountdownText}）· 点击查看详情";
+        ResetForecastPill.Visibility = Visibility.Visible;
+    }
+
+    private void ResetForecastPillClick(object sender, RoutedEventArgs args)
+    {
+        var target = tools.FirstOrDefault(tool => tool.NativePage == "auto-resume");
+        if (target is null) return;
+        ToolsList.SelectedItem = target;
+        autoResumePage?.ScrollToTop();
     }
 
     private async Task EnsureResetMonitorAsync()

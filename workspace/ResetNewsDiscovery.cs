@@ -12,7 +12,7 @@ namespace AIFirst.Workspace;
 
 internal sealed partial class ResetNewsService
 {
-    private const int DiscoveryRevision = 7;
+    private const int DiscoveryRevision = 8;
     private sealed record Scan(List<ResetNewsItem> Items, bool Partial, List<Candidate> Queue,
         Dictionary<string, DateTimeOffset> Checked, int Offset, string? From, DateTimeOffset? NextPage,
         Dictionary<string, DateTimeOffset> RetryAfter, DateTimeOffset? HeadCheckedAt, bool SourcePartial, bool VerificationFailed);
@@ -222,7 +222,7 @@ internal sealed partial class ResetNewsService
             {
                 var resolved = await Resolve(candidate).ConfigureAwait(false);
                 if (resolved is not null)
-                    items.Add(new(candidate.Id, resolved.Kind switch { "banked" => "Tibo 发放了重置卡（不是重置）", "banked_pending" => "Tibo 说重置卡已启用，正在到账", "announced" => "Tibo 宣布已完成重置", "uncertain" => "这条历史消息还待核实", _ => "Tibo 发布了新的重置预告" },
+                    items.Add(new(candidate.Id, resolved.Kind switch { "banked" => "Tibo 发放了重置卡（不是重置）", "banked_pending" => "Tibo 说重置卡已启用，正在到账", "announced" => "Tibo 宣布已完成重置", "uncertain" => candidate.Historical ? "这条历史消息还待核实" : "这条新动态暂待核实", _ => "Tibo 发布了新的重置预告" },
                         resolved.Text, resolved.Kind, IdTime(candidate.Id), PostUrl(candidate.Id), GroupId: resolved.Group, Historical: candidate.Historical));
                 completed.Add(candidate.Id);
                 retryAfter.TryRemove(candidate.Id, out _);

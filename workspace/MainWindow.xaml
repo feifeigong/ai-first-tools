@@ -91,6 +91,29 @@
         </ListBox>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+          <Button x:Name="ResetForecastPill" Click="ResetForecastPillClick" Visibility="Collapsed" VerticalAlignment="Center" Height="28" Margin="0,0,6,0" Padding="11,0" Foreground="{DynamicResource WarnInk}" Background="{DynamicResource WarnSoft}" BorderBrush="{DynamicResource WarnLine}" BorderThickness="1" Cursor="Hand" FocusVisualStyle="{StaticResource KeyboardFocus}" shell:WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="点击查看当前重置预告与生效倒计时" AutomationProperties.Name="重置预告">
+            <Button.Style>
+              <Style TargetType="Button">
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                      <Border x:Name="ForecastPill" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="14" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ForecastPill" Property="Opacity" Value="0.88" /></Trigger>
+                        <Trigger Property="IsPressed" Value="True"><Setter TargetName="ForecastPill" Property="Opacity" Value="0.72" /></Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </Button.Style>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Ellipse Width="6" Height="6" Fill="{DynamicResource WarnInk}" VerticalAlignment="Center" Margin="0,0,6,0" />
+              <TextBlock x:Name="ResetForecastPillText" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
           <Button x:Name="ThemeButton" Style="{StaticResource CaptionButton}" Click="ThemeClick" ToolTip="切换深浅色" AutomationProperties.Name="切换深浅色" Width="34" Height="32" Margin="0,0,2,0">
             <Grid Width="16" Height="16">
               <Path x:Name="ThemeMoonPath" Data="M10.6 2.1 A6.2 6.2 0 1 0 13.9 11.4 A5 5 0 0 1 10.6 2.1 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent" />

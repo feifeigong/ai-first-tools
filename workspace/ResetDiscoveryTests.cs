@@ -175,6 +175,35 @@ internal static partial class ResetNewsTests
             var updated=JsonNode.Parse(System.IO.File.ReadAllText(f.StateFile))!;
             require(updated["seen"]!["2107578625419866469"] is not null);
         });
+        check("Upgrading from revision 7 automatically reclassifies cached uncertain Reset-lands-by-8pm-PST into upcoming and alerts once", () =>
+        {
+            using var f = new Fixture(true);
+            f.Now = DateTimeOffset.Parse("2026-12-11T22:08:00Z");
+            var post = f.Add("Fun fact, 3X usage for GPT-6.3 Astra means that the resets hit 3X harder 👀 Another fun fact, today is OpenAI's 11th birthday. It's December 11. Tweet went out at 11:11. Two reasons to celebrate. Reset lands by 8pm PST. Enjoy.", 1.13);
+            f.Refresh();
+            require(f.Service.Snapshot.Items.Single(item => item.Id == post.Id).Kind == "upcoming");
+
+            var saved = JsonNode.Parse(System.IO.File.ReadAllText(f.StateFile))!;
+            saved["discoveryRevision"] = 7;
+            foreach (var item in saved["items"]!.AsArray())
+                if (item!["id"]!.GetValue<string>() == post.Id) item["kind"] = "uncertain";
+            saved["historyChecked"] = new JsonObject { [post.Id] = f.Now.ToString("O") };
+            saved["historyNextPage"] = f.Now.AddHours(6).ToString("O");
+            saved["seen"] = new JsonObject { ["2107578625419866469"] = f.Now.ToString("O") };
+            saved["pending"] = new JsonArray();
+            System.IO.File.WriteAllText(f.StateFile, saved.ToJsonString());
+
+            f.Now = f.Now.AddMinutes(6);
+            using var next = f.Another();
+            next.RefreshAsync().GetAwaiter().GetResult();
+            var upgraded = next.Snapshot.Items.Single(item => item.Id == post.Id);
+            require(upgraded.Kind == "upcoming" && !upgraded.Historical);
+            require(ResetNewsPresentation.From(upgraded, f.Now).TimeText == "北京时间 12 月 12 日 12:00 前");
+            require(next.TryTakeAlert(out var alert) && alert?.Id == post.Id && alert.Kind == "upcoming");
+            require(!next.TryTakeAlert(out _));
+            var stateAfter = JsonNode.Parse(System.IO.File.ReadAllText(f.StateFile))!;
+            require(stateAfter["seen"]!["2107578625419866469"] is not null);
+        });
         check("Weekend completion follows verified quote and reply even when the primary timeline omits it", () =>
         {
             using var f = new Fixture(true);

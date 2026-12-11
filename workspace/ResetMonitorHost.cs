@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Security;
 using System.Text.Json;
 using System.Threading;
@@ -146,6 +147,15 @@ internal static class ResetMonitorHost
             {
                 service.ReadCached();
                 if (!service.Snapshot.Enabled) break;
+                if (tray is not null)
+                {
+                    var activeForecast = ResetCalendarModel.ActiveForecasts(service.Snapshot.Items, DateTimeOffset.UtcNow).FirstOrDefault();
+                    var trayLabel = activeForecast is not null
+                        ? $"AI一手 · {activeForecast.PillText}"
+                        : "AI一手工具箱 · 监听 Codex / Gemini 重置";
+                    if (trayLabel.Length > 63) trayLabel = trayLabel[..63];
+                    if (tray.Text != trayLabel) tray.Text = trayLabel;
+                }
                 if (refresh is null || refresh.IsCompleted)
                 {
                     if (refresh is not null) await refresh;

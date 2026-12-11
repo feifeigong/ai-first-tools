@@ -25,7 +25,7 @@
     </Style>
   </UserControl.Resources>
 
-  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" FocusVisualStyle="{x:Null}">
+  <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" FocusVisualStyle="{x:Null}">
     <StackPanel x:Name="PageContent" MaxWidth="840" Margin="26,24,26,30" HorizontalAlignment="Stretch">
 
       <Grid Margin="0,0,0,22">
@@ -38,6 +38,10 @@
           <TextBlock Text="Codex 额度恢复后接着做，重置消息及时提醒你。" FontSize="12.5" Foreground="{DynamicResource InkMuted}" TextWrapping="Wrap" Margin="0,5,0,0" />
         </StackPanel>
       </Grid>
+
+      <Border x:Name="ActiveForecastBanner" Background="{DynamicResource WarnSoft}" BorderBrush="{DynamicResource WarnLine}" BorderThickness="1" CornerRadius="12" Padding="18,15" Margin="0,0,0,20" Visibility="Collapsed">
+        <StackPanel x:Name="ActiveForecastList" />
+      </Border>
 
       <StackPanel x:Name="StateCard">
         <Grid>

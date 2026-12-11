@@ -1,5 +1,17 @@
 # 完整开发背景、产品决策与架构
 
+## 2026-12-12：Windows 0.4.14 发布（修复 Tibo 重置预告识别、北京时间换算与显眼预告提醒）
+
+面向 Windows 端发布 `0.4.14`，解决 Tibo 2026-12-12 `Reset lands by 8pm PST` 推文误判为「待核实」、未换算北京时间及预告提示不够显眼的问题：
+
+- **改动内容**：
+  - `ResetNewsService`：`Classify` 新增 `reset(s) land(s|ing) / arrive(s|ing) / drop(s|ping) / roll(s|ing) out` 与 `by/before <时间>`、`within ...` 预告识别，并补充 `not landing/coming/happening` 否定保护；同步更新 `User-Agent` 至 `AI-First-Tools/0.4.14`。
+  - `ResetNewsDiscovery`：`DiscoveryRevision` 升级至 `8`（旧版缓存的 `uncertain` 记录在升级后首次刷新自动重算并恢复预告弹窗，保留 `seen` 记录）；区分 `candidate.Historical` 的摘要文案（「这条历史消息还待核实」vs「这条新动态暂待核实」）。
+  - `ResetNewsPresentation`：`From` 在单句未含日期时引入推文全局一致日期解析 `TryConsistentTextDate`（同文多句同时指向同一日期如 `today` + `December 11` 可锚定该日期，冲突或过期历史日期仍拒绝），并对同年同日将至的 `by/before <时刻>` 截止表达解析至当天太平洋日期；优化最近未核实推文的引导文案。
+  - `ResetCalendarModel.ActiveForecasts`、`AutoResumePage`、`MainWindow` 与 `ResetMonitorHost`：新增活跃重置预告计算模型；有未生效或 36 小时内待定预告时，在窗口顶栏展示金色预告胶囊（任意标签页可见、点击直达并滚回顶部），在「续跑与重置」页面顶部展示高亮预告英雄卡与实时生效倒计时，渠道总览卡切为「有预告」，托盘鼠标悬停文案同步展示预告摘要（上限 63 字符）。
+  - `GeminiResetTests`、`ResetDiscoveryTests` 与 `AutoResumeTests`：补充 2026-12-12 完整原帖识别与倒计时、`revision 7 -> 8` 自动重算、紧凑宽度 760px 无横向溢出及负向防误判用例；共享 `macos/ResetBridge` 编译零警告、零错误通过。
+- **复用组件**：继续复用已核对 `v0.4.9` 便携包（`sha256: 5e15d7d64b075861a513cbc642b3b3991c9fc3564b05cd390e32e797f3fc6f24`）中的未改动底层组件 `tools/dialog-mover-v0.4` 与 `tools/auto-resume`。
+
 ## 2026-12-09：Windows 0.4.13 发布（修复顶栏「↑ 更新」胶囊按钮交互与视觉反馈）
 
 面向 Windows 端发布 `0.4.13`，修复顶栏 `UpdatePillButton` 偶发无法点击和无禁用态反馈的问题：

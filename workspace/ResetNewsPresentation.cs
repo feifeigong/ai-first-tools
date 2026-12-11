@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -27,8 +28,10 @@ internal sealed record ResetNewsPresentation(string Summary, string Description,
         if (item.Kind == "banked_pending")
             return new("重置卡已启用，正在到账（不是重置）", "原帖说重置卡已经打开、会在稍后发到每个账号，现在还没到账。它是能留到以后用的一张卡，不是今天多一次额度重置；到账后 Codex 里会显示可用张数。", "", "");
         if (item.Kind == "uncertain") return ResetNewsService.IncompleteOriginal(item.Text)
-            ? new("原帖内容尚未取完整", "平台返回的原文不完整，程序正在补查。先保留这条历史，不把截断内容当作完成公告，也不需要你手动确认。", "", "")
-            : new("这条历史消息还待核实", "原帖与上下文暂不足以确定它对应哪次重置，程序会继续补查。暂不计为已完成，也不会据此提醒。", "", "");
+            ? new("原帖内容尚未取完整", "平台返回的原文不完整，程序正在补查。先保留这条记录，不把截断内容当作完成公告，也不需要你手动确认。", "", "")
+            : item.Historical
+                ? new("这条历史消息还待核实", "原帖与上下文暂不足以确定它对应哪次重置，程序会继续补查。暂不计为已完成，也不会据此提醒。", "", "")
+                : new("这条新动态暂待核实", "原帖措辞暂未匹配到明确的重置预告或完成表述，程序会继续留意后续确认帖；暂不会据此弹窗提醒。", "", "");
         var text = item.Text;
         var hasPriorDone = Regex.IsMatch(text, @"\b(?:all\s+done|propagated)\b", RegexOptions.IgnoreCase)
             && Regex.IsMatch(text, @"\b(?:reset\w*\s+again|another\s+reset|one\s+more\s+reset)\b", RegexOptions.IgnoreCase);
@@ -84,23 +87,54 @@ internal sealed record ResetNewsPresentation(string Summary, string Description,
         };
         var postedLocal = explicitOffset is { } fixedOffset ? item.PublishedAt.ToOffset(fixedOffset)
             : TimeZoneInfo.ConvertTime(item.PublishedAt, regional!);
-        if (!TryDate(sentence, postedLocal.Date, out var date))
+        var prefix = text[..match.Index];
+        prefix = prefix[Math.Max(0, prefix.Length - 45)..];
+        var before = Regex.IsMatch(prefix, @"\b(?:before|by|no\s+later\s+than)\s*$", RegexOptions.IgnoreCase);
+        var after = Regex.IsMatch(prefix, @"\bafter\s*$", RegexOptions.IgnoreCase);
+        var approximate = Regex.IsMatch(prefix, @"\b(?:around|about|approximately)\s*$", RegexOptions.IgnoreCase);
+        DateTime date;
+        if (!TryDate(sentence, postedLocal.Date, out date))
         {
-            // "By midnight" means the end of the posting local day, not
-            // 00:00 at its beginning. Other undated clocks stay unresolved.
-            if (named != "midnight" || !Regex.IsMatch(sentence, @"\b(?:by|before)\s+midnight\b", RegexOptions.IgnoreCase)) return result;
-            date = postedLocal.Date.AddDays(1);
+            var resolved = false;
+            if (TryConsistentTextDate(text, postedLocal.Date, out var wholeTextDate))
+            {
+                var candidateLocal = DateTime.SpecifyKind(wholeTextDate.AddHours(hour).AddMinutes(minute), DateTimeKind.Unspecified);
+                if (explicitOffset is null && (regional!.IsInvalidTime(candidateLocal) || regional.IsAmbiguousTime(candidateLocal)))
+                {
+                    date = wholeTextDate;
+                    resolved = true;
+                }
+                else
+                {
+                    var candidateTarget = new DateTimeOffset(candidateLocal, explicitOffset ?? regional!.GetUtcOffset(candidateLocal));
+                    if (candidateTarget >= item.PublishedAt)
+                    {
+                        date = wholeTextDate;
+                        resolved = true;
+                    }
+                }
+            }
+            if (!resolved)
+            {
+                // "By midnight" means the end of the posting local day, not
+                // 00:00 at its beginning. Same-day explicit deadlines (e.g. "by 8pm PST")
+                // resolve to the posting day if the clock is still ahead of publication.
+                if (named == "midnight" && Regex.IsMatch(sentence, @"\b(?:by|before)\s+midnight\b", RegexOptions.IgnoreCase))
+                {
+                    date = postedLocal.Date.AddDays(1);
+                }
+                else if (before && named != "midnight" && postedLocal.Date.AddHours(hour).AddMinutes(minute) > postedLocal.DateTime)
+                {
+                    date = postedLocal.Date;
+                }
+                else return result;
+            }
         }
         var local = DateTime.SpecifyKind(date.AddHours(hour).AddMinutes(minute), DateTimeKind.Unspecified);
         if (explicitOffset is null && (regional!.IsInvalidTime(local) || regional.IsAmbiguousTime(local)))
             return result with { TimeNote = "原帖时刻恰逢夏令时切换，暂时无法确定唯一的北京时间。" };
         var offset = explicitOffset ?? regional!.GetUtcOffset(local);
         var target = new DateTimeOffset(local, offset);
-        var prefix = text[..match.Index];
-        prefix = prefix[Math.Max(0, prefix.Length - 45)..];
-        var before = Regex.IsMatch(prefix, @"\b(?:before|by|no\s+later\s+than)\s*$", RegexOptions.IgnoreCase);
-        var after = Regex.IsMatch(prefix, @"\bafter\s*$", RegexOptions.IgnoreCase);
-        var approximate = Regex.IsMatch(prefix, @"\b(?:around|about|approximately)\s*$", RegexOptions.IgnoreCase);
         var suffix = before ? " 前" : after ? " 后" : "";
         var label = "北京时间 " + (approximate ? "约 " : "") + Display(target) + suffix;
         var note = "按原帖时间换算；这是预计安排，并不代表你的额度已经到账。";
@@ -134,6 +168,32 @@ internal sealed record ResetNewsPresentation(string Summary, string Description,
         var days = Regex.Matches(text, @"\b(?:today|tomorrow|tonight)\b", RegexOptions.IgnoreCase).Cast<Match>().Select(match => match.Value.ToLowerInvariant()).Distinct().ToArray();
         if (days.Length != 1) return false;
         date = postedDate.AddDays(days[0] == "tomorrow" ? 1 : 0);
+        return true;
+    }
+
+    private static bool TryConsistentTextDate(string text, DateTime postedDate, out DateTime date)
+    {
+        date = default;
+        var found = new HashSet<DateTime>();
+        foreach (Match iso in Regex.Matches(text, @"\b\d{4}-\d{2}-\d{2}\b"))
+        {
+            if (DateTime.TryParseExact(iso.Value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+                found.Add(parsed);
+        }
+        foreach (Match abs in Regex.Matches(text, @"\b(?<month>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(?<day>\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(?<year>20\d{2}))?\b", RegexOptions.IgnoreCase))
+        {
+            var month = DateTime.ParseExact(abs.Groups["month"].Value[..3], "MMM", CultureInfo.InvariantCulture).Month;
+            var year = abs.Groups["year"].Success ? int.Parse(abs.Groups["year"].Value, CultureInfo.InvariantCulture) : postedDate.Year;
+            var day = int.Parse(abs.Groups["day"].Value, CultureInfo.InvariantCulture);
+            if (day >= 1 && day <= DateTime.DaysInMonth(year, month))
+                found.Add(new DateTime(year, month, day));
+        }
+        foreach (Match rel in Regex.Matches(text, @"\b(?:today|tomorrow|tonight)\b", RegexOptions.IgnoreCase))
+        {
+            found.Add(postedDate.AddDays(rel.Value.Equals("tomorrow", StringComparison.OrdinalIgnoreCase) ? 1 : 0));
+        }
+        if (found.Count != 1) return false;
+        date = found.First();
         return true;
     }
 

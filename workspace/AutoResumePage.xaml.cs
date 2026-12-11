@@ -38,7 +38,16 @@ public partial class AutoResumePage : UserControl, IDisposable
             resetNews.Changed += ResetNewsChanged;
             PaintResetNews(resetNews.Snapshot);
         }
-        timer.Tick += async (_, _) => { CheckScheduled(); if (IsVisible) { await ExecuteFromUiAsync("status"); ResetCalendar.RefreshTime(); } };
+        timer.Tick += async (_, _) =>
+        {
+            CheckScheduled();
+            if (IsVisible)
+            {
+                await ExecuteFromUiAsync("status");
+                ResetCalendar.RefreshTime();
+                if (resetNews is not null) PaintActiveForecasts(resetNews.Snapshot);
+            }
+        };
         IsVisibleChanged += async (_, _) => { if (IsVisible) await ExecuteFromUiAsync("status"); };
         ThemeManager.Changed += ThemeChanged;
         ScheduledDateText.Text = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd");
@@ -51,7 +60,11 @@ public partial class AutoResumePage : UserControl, IDisposable
     {
         if (disposed || !Dispatcher.CheckAccess()) return;
         ResetCalendar.RepaintForTheme();
-        if (resetNews is not null) PaintMonitorCards(resetNews.Snapshot);
+        if (resetNews is not null)
+        {
+            PaintActiveForecasts(resetNews.Snapshot);
+            PaintMonitorCards(resetNews.Snapshot);
+        }
     }
 
     internal static ImageSource CreateIcon()
@@ -72,6 +85,8 @@ public partial class AutoResumePage : UserControl, IDisposable
         else Dispatcher.BeginInvoke(new Action(() => { if (!disposed) PaintResetNews(value); }));
     }
 
+    internal void ScrollToTop() => PageScroll.ScrollToTop();
+
     internal void PaintResetNews(ResetNewsSnapshot value)
     {
         ResetEnabledSwitch.IsChecked = value.Enabled;
@@ -82,8 +97,109 @@ public partial class AutoResumePage : UserControl, IDisposable
         ResetStatusCard.Visibility = value.Enabled && value.Fresh && !value.Partial && value.Items.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         ResetCheckedText.Text = value.LastSuccess is { } success ? $"消息更新于（北京）{ResetNewsPresentation.BeijingStamp(success)}"
             : value.LastCheckedAt is { } checkedAt ? $"最近尝试（北京）{ResetNewsPresentation.BeijingStamp(checkedAt)}" : "尚未检查";
+        PaintActiveForecasts(value);
         PaintMonitorCards(value);
         ResetCalendar.SetItems(value.Items);
+    }
+
+    private void PaintActiveForecasts(ResetNewsSnapshot value)
+    {
+        var active = ResetCalendarModel.ActiveForecasts(value.Items, ResetClock());
+        if (active.Count == 0)
+        {
+            ActiveForecastBanner.Visibility = Visibility.Collapsed;
+            ActiveForecastList.Children.Clear();
+            return;
+        }
+        ActiveForecastBanner.Visibility = Visibility.Visible;
+        ActiveForecastList.Children.Clear();
+        for (var i = 0; i < active.Count; i++)
+        {
+            var forecast = active[i];
+            if (i > 0)
+            {
+                var divider = new Border { Height = 1, Margin = new Thickness(0, 14, 0, 14) };
+                divider.SetResourceReference(Border.BackgroundProperty, "WarnLine");
+                ActiveForecastList.Children.Add(divider);
+            }
+            var card = new StackPanel();
+
+            var headerGrid = new Grid();
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var leftHeader = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var dot = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
+            dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "WarnInk");
+            leftHeader.Children.Add(dot);
+            var channelText = new TextBlock
+            {
+                Text = $"{(forecast.CalendarEvent.IsGemini ? "Gemini · Varun" : "Codex · Tibo")} · 额度重置预告",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            channelText.SetResourceReference(TextBlock.ForegroundProperty, "WarnInk");
+            leftHeader.Children.Add(channelText);
+            headerGrid.Children.Add(leftHeader);
+
+            var countdownText = new TextBlock { Text = forecast.CountdownText, FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+            countdownText.SetResourceReference(TextBlock.ForegroundProperty, "WarnInk");
+            var countdownBadge = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(9, 3, 9, 3), BorderThickness = new Thickness(1), Margin = new Thickness(8, 0, 0, 0), Child = countdownText };
+            countdownBadge.SetResourceReference(Border.BackgroundProperty, "SurfaceCard");
+            countdownBadge.SetResourceReference(Border.BorderBrushProperty, "WarnLine");
+            Grid.SetColumn(countdownBadge, 1);
+            headerGrid.Children.Add(countdownBadge);
+            card.Children.Add(headerGrid);
+
+            var headline = new TextBlock { Text = forecast.Headline, FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
+            headline.SetResourceReference(TextBlock.ForegroundProperty, "InkPrimary");
+            card.Children.Add(headline);
+
+            var heroTime = new TextBlock { Text = forecast.HeroTime, FontSize = 20, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+            heroTime.SetResourceReference(TextBlock.ForegroundProperty, "WarnInk");
+            card.Children.Add(heroTime);
+
+            var guidance = new TextBlock
+            {
+                Text = $"原帖发布于（北京）{ResetNewsPresentation.BeijingStamp(forecast.Item.PublishedAt)} · {forecast.Presentation.TimeNote}",
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 19,
+                Margin = new Thickness(0, 6, 0, 0),
+            };
+            guidance.SetResourceReference(TextBlock.ForegroundProperty, "InkSecondary");
+            card.Children.Add(guidance);
+
+            var excerptRaw = (forecast.Item.Text ?? "").Replace("\r\n", " ").Replace("\n", " ").Trim();
+            if (excerptRaw.Length > 0)
+            {
+                var excerpt = excerptRaw.Length > 240 ? excerptRaw[..240].TrimEnd() + "…" : excerptRaw;
+                var excerptText = new TextBlock { Text = excerpt, FontSize = 12, TextWrapping = TextWrapping.Wrap, LineHeight = 19 };
+                excerptText.SetResourceReference(TextBlock.ForegroundProperty, "InkPrimary");
+                var excerptBox = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 9), BorderThickness = new Thickness(1), Margin = new Thickness(0, 10, 0, 0), Child = excerptText };
+                excerptBox.SetResourceReference(Border.BackgroundProperty, "SurfaceCard");
+                excerptBox.SetResourceReference(Border.BorderBrushProperty, "WarnLine");
+                card.Children.Add(excerptBox);
+            }
+
+            var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+            var calButton = new Button { Content = "查看日历详情", Style = (Style)FindResource("QuietButton") };
+            calButton.Click += (_, _) =>
+            {
+                ResetCalendar.SetChannelFilter(forecast.CalendarEvent.IsGemini ? "gemini" : "codex");
+                ResetCalendar.SelectDate(forecast.CalendarEvent.Date);
+                ResetCalendar.BringIntoView();
+            };
+            actions.Children.Add(calButton);
+
+            var postButton = new Button { Content = "查看原帖 ↗", Style = (Style)FindResource("LinkButton"), Tag = forecast.Item.Url, Margin = new Thickness(12, 0, 0, 0) };
+            postButton.Click += OpenResetPostClick;
+            actions.Children.Add(postButton);
+            card.Children.Add(actions);
+
+            ActiveForecastList.Children.Add(card);
+        }
     }
 
     private void PaintMonitorCards(ResetNewsSnapshot value)
@@ -91,29 +207,56 @@ public partial class AutoResumePage : UserControl, IDisposable
         GeminiMonitorDot.Fill = ThemePalette.Ink("#0891B2");
         var codexItems = value.Items.Where(i => !i.IsGemini).OrderByDescending(i => i.PublishedAt).ToList();
         var geminiItems = value.Items.Where(i => i.IsGemini).OrderByDescending(i => i.PublishedAt).ToList();
+        var active = ResetCalendarModel.ActiveForecasts(value.Items, ResetClock());
+        var codexForecast = active.FirstOrDefault(f => !f.CalendarEvent.IsGemini);
+        var geminiForecast = active.FirstOrDefault(f => f.CalendarEvent.IsGemini);
 
         var codexOn = value.Enabled && (value.CodexFresh || (value.Fresh && !value.GeminiFresh));
-        SetMonitorBadge(CodexMonitorBadge, CodexMonitorBadgeText, value.Enabled, codexOn);
-        CodexMonitorLatest.Text = codexItems.Count > 0
-            ? $"最近：{ResetNewsPresentation.BeijingStamp(codexItems[0].PublishedAt)} · {ResetCalendarModel.Events(new[] { codexItems[0] }, ResetClock()).FirstOrDefault()?.Badge ?? codexItems[0].Summary}"
-            : "暂无记录，等待抓取最新消息";
+        SetMonitorBadge(CodexMonitorBadge, CodexMonitorBadgeText, value.Enabled, codexOn, hasForecast: codexForecast is not null);
+        if (codexForecast is not null)
+        {
+            CodexMonitorLatest.Text = $"预告：{codexForecast.HeroTime} · {codexForecast.CountdownText}";
+            CodexMonitorLatest.SetResourceReference(TextBlock.ForegroundProperty, "WarnInk");
+        }
+        else
+        {
+            CodexMonitorLatest.Text = codexItems.Count > 0
+                ? $"最近：{ResetNewsPresentation.BeijingStamp(codexItems[0].PublishedAt)} · {ResetCalendarModel.Events(new[] { codexItems[0] }, ResetClock()).FirstOrDefault()?.Badge ?? codexItems[0].Summary}"
+                : "暂无记录，等待抓取最新消息";
+            CodexMonitorLatest.SetResourceReference(TextBlock.ForegroundProperty, "InkSecondary");
+        }
 
         var geminiOn = value.Enabled && value.GeminiFresh;
-        SetMonitorBadge(GeminiMonitorBadge, GeminiMonitorBadgeText, value.Enabled, geminiOn);
-        GeminiMonitorLatest.Text = geminiItems.Count > 0
-            ? $"最近：{ResetNewsPresentation.BeijingStamp(geminiItems[0].PublishedAt)} · {ResetNewsPresentation.From(geminiItems[0], ResetClock()).Summary}"
-            : "暂无记录，等待抓取最新消息";
+        SetMonitorBadge(GeminiMonitorBadge, GeminiMonitorBadgeText, value.Enabled, geminiOn, hasForecast: geminiForecast is not null);
+        if (geminiForecast is not null)
+        {
+            GeminiMonitorLatest.Text = $"预告：{geminiForecast.HeroTime} · {geminiForecast.CountdownText}";
+            GeminiMonitorLatest.SetResourceReference(TextBlock.ForegroundProperty, "WarnInk");
+        }
+        else
+        {
+            GeminiMonitorLatest.Text = geminiItems.Count > 0
+                ? $"最近：{ResetNewsPresentation.BeijingStamp(geminiItems[0].PublishedAt)} · {ResetNewsPresentation.From(geminiItems[0], ResetClock()).Summary}"
+                : "暂无记录，等待抓取最新消息";
+            GeminiMonitorLatest.SetResourceReference(TextBlock.ForegroundProperty, "InkSecondary");
+        }
 
         UpdateMonitorCardsHighlight();
     }
 
-    private static void SetMonitorBadge(Border badge, TextBlock text, bool enabled, bool fresh)
+    private static void SetMonitorBadge(Border badge, TextBlock text, bool enabled, bool fresh, bool hasForecast = false)
     {
         if (!enabled)
         {
             badge.SetResourceReference(Border.BackgroundProperty, "BadgeNeutralBg");
             text.SetResourceReference(TextBlock.ForegroundProperty, "BadgeNeutralInk");
             text.Text = "已关闭";
+        }
+        else if (hasForecast)
+        {
+            badge.SetResourceReference(Border.BackgroundProperty, "WarnSoft");
+            text.SetResourceReference(TextBlock.ForegroundProperty, "WarnInk");
+            text.Text = "有预告";
         }
         else if (fresh)
         {

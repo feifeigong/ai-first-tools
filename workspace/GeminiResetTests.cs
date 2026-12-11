@@ -271,5 +271,60 @@ internal static class GeminiResetTests
                     throw new InvalidOperationException("Expected null: " + neg);
             }
         });
+
+        check("Dec 12 Reset-lands-by-8pm-PST tweet classifies as upcoming, parses Beijing deadline, drives ActiveForecasts, and preserves guards", () =>
+        {
+            var dec12Text = "Fun fact, 3X usage for GPT-6.3 Astra means that the resets hit 3X harder 👀 Another fun fact, today is OpenAI's 11th birthday. It's December 11. Tweet went out at 11:11. Two reasons to celebrate. Reset lands by 8pm PST. Enjoy.";
+            var dec12At = DateTimeOffset.Parse("2026-12-11T21:00:18Z");
+            var checkNow = DateTimeOffset.Parse("2026-12-11T22:08:00Z");
+
+            require(ResetNewsService.Classify(dec12Text) == "upcoming");
+            var dec12Item = new ResetNewsItem("2131494304573215049", "Tibo 发布了新的重置预告", dec12Text, "upcoming",
+                dec12At, "https://x.com/thsottiaux/status/2131494304573215049");
+
+            var view = ResetNewsPresentation.From(dec12Item, checkNow);
+            require(view.TimeText == "北京时间 12 月 12 日 12:00 前");
+            require(view.ExpectedAt == DateTimeOffset.Parse("2026-12-12T04:00:00Z"));
+            require(view.AlternativeAt is null);
+
+            var calEvent = ResetCalendarModel.Events(new[] { dec12Item }, checkNow).Single();
+            require(calEvent.Date == new DateTime(2026, 12, 12));
+            require(calEvent.State == "upcoming" && calEvent.Badge == "等待重置");
+            require(calEvent.Heading == "Tibo 发布了重置预告");
+            require(calEvent.TimeText == "预计 · 12 月 12 日 12:00 前");
+
+            var active = ResetCalendarModel.ActiveForecasts(new[] { dec12Item }, checkNow);
+            require(active.Count == 1);
+            require(active[0].Headline == "等待额度重置生效");
+            require(active[0].HeroTime == "预计 今天 12:00 前");
+            require(active[0].CountdownText.Contains("5 小时 52 分", StringComparison.Ordinal));
+            require(active[0].PillText == "Codex 重置预告 · 今天 12:00 前");
+
+            // A later independent completion in the same channel clears ActiveForecasts.
+            var laterDone = new ResetNewsItem("2131600000000000000", "Tibo 宣布已完成重置", "Codex quota has reset. Enjoy.", "announced",
+                DateTimeOffset.Parse("2026-12-12T04:10:00Z"), "https://x.com/thsottiaux/status/2131600000000000000");
+            require(ResetCalendarModel.ActiveForecasts(new[] { dec12Item, laterDone }, DateTimeOffset.Parse("2026-12-12T04:15:00Z")).Count == 0);
+
+            // Standalone same-day deadline and additional casual upcoming variants
+            var standalone = dec12Item with { Text = "Reset lands by 8pm PST. Enjoy." };
+            require(ResetNewsService.Classify(standalone.Text) == "upcoming");
+            require(ResetNewsPresentation.From(standalone, checkNow).TimeText == "北京时间 12 月 12 日 12:00 前");
+
+            foreach (var pos in new[] { "Resets land by 8pm PST.", "Reset arrives before 10am PT.", "We're resetting by 8pm PST.", "Reset by midnight PST." })
+                require(ResetNewsService.Classify(pos) == "upcoming");
+
+            // Negative guards: negation, stale historical date in prior sentence, conflicting dates, past same-day clock
+            require(ResetNewsService.Classify("Reset is not landing tonight.") is null);
+            require(ResetNewsPresentation.From(dec12Item with { Text = "We launched on October 1. Reset at 10am PT." }, checkNow).TimeText == "具体时间待公布");
+            require(ResetNewsPresentation.From(dec12Item with { Text = "Today is Dec 11. Tomorrow we ship v2. Reset at 8pm PST." }, checkNow).TimeText == "具体时间待公布");
+            require(ResetNewsPresentation.From(dec12Item with { Text = "Reset lands by 8am PST." }, checkNow).TimeText == "具体时间待公布");
+
+            // Uncertain copy distinguishes historical vs recent posts cleanly
+            var recentUncertain = dec12Item with { Kind = "uncertain", Historical = false };
+            var oldUncertain = dec12Item with { Kind = "uncertain", Historical = true };
+            require(ResetNewsPresentation.From(recentUncertain, checkNow).Summary == "这条新动态暂待核实");
+            require(!ResetNewsPresentation.From(recentUncertain, checkNow).Summary.Contains("历史消息", StringComparison.Ordinal));
+            require(ResetNewsPresentation.From(oldUncertain, checkNow).Summary == "这条历史消息还待核实");
+        });
     }
 }

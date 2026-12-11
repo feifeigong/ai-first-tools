@@ -244,5 +244,48 @@ internal static class AutoResumeTests
             notice.Close();
             require(calls == 0 && !notice.PauseSucceeded);
         });
+        check("Active reset forecast renders prominent top hero card with countdown at compact width and clears on completion", () =>
+        {
+            var fake = new FakeControl();
+            using var page = new AutoResumePage(fake);
+            var now = DateTimeOffset.Parse("2026-12-11T22:08:00Z");
+            page.ResetClock = () => now;
+            var forecast = new ResetNewsItem("2131494304573215049", "Tibo 发布了新的重置预告",
+                "Fun fact, 3X usage for GPT-6.3 Astra means that the resets hit 3X harder 👀 Another fun fact, today is OpenAI's 11th birthday. It's December 11. Tweet went out at 11:11. Two reasons to celebrate. Reset lands by 8pm PST. Enjoy.",
+                "upcoming", DateTimeOffset.Parse("2026-12-11T21:00:18Z"), "https://x.com/thsottiaux/status/2131494304573215049");
+            page.PaintResetNews(new ResetNewsSnapshot(true, "正在留意", "细节", now, new[] { forecast }, true, now, now.AddMinutes(2), CodexFresh: true));
+
+            var banner = (Border)page.FindName("ActiveForecastBanner");
+            var list = (StackPanel)page.FindName("ActiveForecastList");
+            require(banner.Visibility == Visibility.Visible && list.Children.Count == 1);
+            var card = (StackPanel)list.Children[0];
+            var allTexts = System.Linq.Enumerable.ToList(FindVisualTexts(card));
+            require(System.Linq.Enumerable.Any(allTexts, t => t.Contains("等待额度重置生效", StringComparison.Ordinal)));
+            require(System.Linq.Enumerable.Any(allTexts, t => t.Contains("预计 今天 12:00 前", StringComparison.Ordinal)));
+            require(System.Linq.Enumerable.Any(allTexts, t => t.Contains("5 小时 52 分", StringComparison.Ordinal)));
+            require(((TextBlock)page.FindName("CodexMonitorBadgeText")).Text == "有预告");
+
+            page.Measure(new Size(760, 900));
+            page.Arrange(new Rect(0, 0, 760, 900));
+            page.UpdateLayout();
+            require(((ScrollViewer)page.Content).ScrollableWidth <= 0.5);
+
+            var done = new ResetNewsItem("2131600000000000000", "Tibo 宣布已完成重置", "Codex quota has reset. Enjoy.", "announced",
+                DateTimeOffset.Parse("2026-12-12T04:10:00Z"), "https://x.com/thsottiaux/status/2131600000000000000");
+            page.ResetClock = () => DateTimeOffset.Parse("2026-12-12T04:15:00Z");
+            page.PaintResetNews(new ResetNewsSnapshot(true, "正在留意", "细节", page.ResetClock(), new[] { done, forecast }, true, page.ResetClock(), page.ResetClock().AddMinutes(2), CodexFresh: true));
+            require(banner.Visibility == Visibility.Collapsed && list.Children.Count == 0);
+        });
+    }
+
+    private static IEnumerable<string> FindVisualTexts(DependencyObject root)
+    {
+        if (root is TextBlock tb) yield return tb.Text;
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            foreach (var childText in FindVisualTexts(System.Windows.Media.VisualTreeHelper.GetChild(root, i)))
+                yield return childText;
+        }
     }
 }

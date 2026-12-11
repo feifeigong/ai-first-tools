@@ -513,7 +513,7 @@ internal sealed partial class ResetNewsService : IDisposable
             throw new InvalidDataException();
         using var request = new HttpRequestMessage(HttpMethod.Get, address);
         request.Headers.Accept.ParseAdd(accept);
-        request.Headers.UserAgent.ParseAdd("AI-First-Tools/0.4.13");
+        request.Headers.UserAgent.ParseAdd("AI-First-Tools/0.4.14");
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
         if ((int)response.StatusCode is < 200 or >= 300 || response.Content.Headers.ContentLength > MaxBytes) throw new HttpRequestException();
         await using var source = await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
@@ -685,7 +685,7 @@ internal sealed partial class ResetNewsService : IDisposable
             if (!activated) return null;
             return pending ? "banked_pending" : "banked";
         }
-        if (Regex.IsMatch(value, @"\b(?:please|wish|hope|hopefully|if|should|don't|won't|cannot|can't)\b.{0,90}\breset\w*\b|\breset\w*\b.{0,30}\bplease\b|\b(?:not|no|never)\s+(?:a\s+|yet\s+|any\s+)?reset\w*\b|\bnot\s+(?:done|complete|completed|live|online|propagated|resetting)\b")) return null;
+        if (Regex.IsMatch(value, @"\b(?:please|wish|hope|hopefully|if|should|don't|won't|cannot|can't)\b.{0,90}\breset\w*\b|\breset\w*\b.{0,30}\bplease\b|\b(?:not|no|never)\s+(?:a\s+|yet\s+|any\s+)?reset\w*\b|\bnot\s+(?:done|complete|completed|live|online|propagated|resetting|landing|coming|happening)\b")) return null;
         if (Regex.IsMatch(value, @"\b(?:codex|quota|usage|limits?|reset\s+day|side\s+of\s+reset)\b|\bday\s+\d+\s*/")
             && Regex.IsMatch(value, @"\breset\b") && Regex.IsMatch(value, @"\bit'?s\s+done[.!]")) return "announced";
         if (value.Contains('?')) return null;
@@ -696,8 +696,8 @@ internal sealed partial class ResetNewsService : IDisposable
         // trigger an upcoming reset alert instead of getting swallowed as completed.
         if (Regex.IsMatch(value, @"\bglobal\s+reset\s+(?:landing\s+)?(?:by|before)\s+(?:eod|end\s+of\s+day)\b")) return "upcoming";
         if (Regex.IsMatch(value, @"\b(?:tomorrow|tonight|later\s+today|soon|this\s+weekend)\s*,?\s*(?:we(?:'ll|\s+will|\s+are|'re)?\s+)?(?:(?:going\s+to|gonna)\s+)?reset(?:ting)?(?:\s+again)?\b")) return "upcoming";
-        if (Regex.IsMatch(value, @"\b(?:we(?:'ll|\s+will|\s+are|'re)?\s+)?(?:(?:going\s+to|gonna|plan(?:ning)?\s+to|about\s+to)\s+)?reset(?:ting)?\s+(?:everyone\s+|all\s+(?:users\s+|accounts\s+)?)?(?:again\s+)?(?:tomorrow|tonight|soon|later|by\s+(?:eod|end\s+of\s+day|midnight|noon)|before\s+\d|around\s+\d|at\s+\d|in\s+\d{1,3}\s*(?:hours?|hrs?|minutes?|mins?))\b")) return "upcoming";
-        if (Regex.IsMatch(value, @"\b(?:the\s+|a\s+|global\s+|full\s+|another\s+|extra\s+|bonus\s+|next\s+|one\s+more\s+)?reset\s+(?:is\s+|will\s+)?(?:incoming|coming\s+soon|on\s+(?:the|its)\s+way|landing\s+(?:tomorrow|tonight|soon|today|by|before|around|shortly)|(?:will|to)\s+(?:happen|land|be)\b.{0,35}\b(?:tomorrow|tonight|today|soon|by|before|around|eod|end\s+of\s+day)|(?:is\s+)?(?:tomorrow|tonight|by\s+(?:eod|end\s+of\s+day)|around\s+\d|before\s+\d|at\s+\d))\b")) return "upcoming";
+        if (Regex.IsMatch(value, @"\b(?:we(?:'ll|\s+will|\s+are|'re)?\s+)?(?:(?:going\s+to|gonna|plan(?:ning)?\s+to|about\s+to)\s+)?reset(?:ting)?\s+(?:everyone\s+|all\s+(?:users\s+|accounts\s+)?)?(?:again\s+)?(?:tomorrow|tonight|soon|later|by\s+(?:eod|end\s+of\s+day|midnight|noon|\d+(?::\d{2})?\w*)|before\s+(?:midnight|noon|\d+(?::\d{2})?\w*)|around\s+\d+(?::\d{2})?\w*|at\s+\d+(?::\d{2})?\w*|in\s+\d{1,3}\s*(?:hours?|hrs?|minutes?|mins?)|within\s+(?:the\s+next\s+)?\d{1,3}\s*(?:hours?|hrs?|minutes?|mins?))\b")) return "upcoming";
+        if (Regex.IsMatch(value, @"\b(?:the\s+|a\s+|global\s+|full\s+|codex\s+|quota\s+|usage\s+|another\s+|extra\s+|bonus\s+|next\s+|one\s+more\s+)?resets?\s+(?:is\s+|are\s+|will\s+)?(?:incoming|coming\s+soon|on\s+(?:the|its|their)\s+way|(?:land(?:s|ing)?|arriv(?:e|es|ing)|drop(?:s|ping)?|roll(?:s|ing)?\s+out|scheduled|expected)\s+(?:for\s+)?(?:tomorrow|tonight|soon|today|shortly|by|before|around|at\s+\d|in\s+\d|within\s+)|(?:will|to)\s+(?:happen|land|arrive|drop|be)\b.{0,35}\b(?:tomorrow|tonight|today|soon|by|before|around|at\s+\d|in\s+\d|within\s+|eod|end\s+of\s+day|midnight|noon)|(?:is\s+|are\s+)?(?:tomorrow|tonight|by\s+(?:eod|end\s+of\s+day|midnight|noon|\d+(?::\d{2})?\w*)|before\s+(?:midnight|noon|\d+(?::\d{2})?\w*)|around\s+\d+(?::\d{2})?\w*|at\s+\d+(?::\d{2})?\w*|in\s+\d{1,3}\s*(?:hours?|hrs?|minutes?|mins?)|within\s+(?:the\s+next\s+)?\d{1,3}\s*(?:hours?|hrs?|minutes?|mins?)))\b")) return "upcoming";
         if (Regex.IsMatch(value, @"\b(?:another|extra|bonus|one\s+more)\s+(?:global\s+|full\s+|quota\s+|usage\s+|codex\s+)?reset\b")
             && !Regex.IsMatch(value, @"\b(?:reset\s+(?:is|has\s+been|was)\s+(?:done|complete|completed|live|online|propagated|processed)|we\s+just\s+reset)\b")) return "upcoming";
         if (Regex.IsMatch(value, @"\b(?:global|full)\s+reset\b")
