@@ -15,11 +15,54 @@
   let checking = false;
   let hasUpdate = false;
   let installing = false;
+  let updateReady = false;
   let updating = false;
+  let bgPollTimer = null;
   let preparingSince = null;
   let handoffSince = null;
   let closingUpdate = false;
   let updateTimer = null;
+  const formatSpeed = (dl, total, bps) => {
+    if (!total || total <= 0) return "";
+    const mb = v => (v / (1024 * 1024)).toFixed(1);
+    const size = total >= 1024 * 1024 ? `${mb(dl)} / ${mb(total)} MB` : `${Math.round(dl / 1024)} / ${Math.round(total / 1024)} KB`;
+    if (bps >= 1024 * 1024) return `${size} · ${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
+    if (bps >= 1024) return `${size} · ${Math.round(bps / 1024)} KB/s`;
+    return size;
+  };
+  const syncDownloadPill = version => {
+    if (!hasUpdate) { download.hidden = true; return; }
+    download.hidden = false;
+    if (version) download.dataset.version = version;
+    if (!installing) {
+      download.textContent = "打开下载页";
+      download.title = `新版本 ${download.dataset.version || ""} 可用 · 点一下打开下载页`;
+      return;
+    }
+    if (updateReady) {
+      download.textContent = "↻ 重启更新";
+      download.title = `新版本 ${download.dataset.version || ""} 已准备就绪 · 点一下立即重启生效`;
+    } else {
+      download.textContent = "↑ 更新";
+      download.title = `新版本 ${download.dataset.version || ""} 可用 · 点一下自动下载并重新打开`;
+    }
+  };
+  const pollBackgroundReady = async () => {
+    clearTimeout(bgPollTimer);
+    if (!hasUpdate || !installing || updating || closingUpdate || !window.pywebview?.api) return;
+    try {
+      const state = await updateCall("update_status");
+      if (updating || closingUpdate) return;
+      if (state.phase === "ready") {
+        updateReady = true;
+        syncDownloadPill(state.version || download.dataset.version);
+        return;
+      }
+      if (state.phase === "downloading" || state.phase === "preparing") {
+        bgPollTimer = setTimeout(pollBackgroundReady, 1500);
+      }
+    } catch {}
+  };
   const updateRequests = new Set();
   const updateCall = (name) => {
     const request = window.pywebview.api[name]();
@@ -122,18 +165,16 @@
         failureNotice = null;
         if (result.available) {
           hasUpdate = true; installing = result.canInstall === true;
-          download.hidden = false;
-          download.textContent = installing ? "↑ 更新" : "打开下载页";
-          download.dataset.version = result.version;
-          download.title = installing ? `新版本 ${result.version} 可用 · 点一下自动下载并重新打开`
-            : `新版本 ${result.version} 可用 · 点一下打开下载页`;
-          // 和 Windows 一致：自动检查只在顶栏露出「↑ 更新」，不再同时弹底部提示条，
+          updateReady = result.prepared === true;
+          syncDownloadPill(result.version);
+          if (installing && !updateReady && result.backgroundPreparing === true) pollBackgroundReady();
+          // 和 Windows 一致：自动检查只在顶栏露出「↑ 更新 / ↻ 重启更新」，不再同时弹底部提示条，
           // 免得同一个更新出现两个入口。只有用户主动点「检查更新」才用文字说明。
-          if (manual) show(`发现新版本 ${result.version}，${installing ? "点一下顶栏的「↑ 更新」即可自动更新并重新打开。" : "可以打开下载页获取完整安装包。"}`, true, download.textContent);
+          if (manual) show(`发现新版本 ${result.version}，${installing ? (updateReady ? "已准备就绪，点一下顶栏的「↻ 重启更新」即可立即重启生效。" : "正在后台准备，点一下顶栏的「↑ 更新」即可自动更新并重新打开。") : "可以打开下载页获取完整安装包。"}`, true, download.textContent);
           announcedVersion = result.version;
         }
         else {
-          hasUpdate = false; installing = false; announcedVersion = null; download.hidden = true;
+          hasUpdate = false; installing = false; updateReady = false; announcedVersion = null; clearTimeout(bgPollTimer); download.hidden = true;
           if (manual) show("已经是当前最新的 Mac 版本。");
           else if (message.textContent.startsWith("发现新版本 ")) notice.hidden = true;
         }
@@ -190,7 +231,10 @@
       progress.hidden = false;
       if (state.phase === "downloading") {
         progress.value = Math.min(100, Math.max(0, state.progress || 0));
-        message.textContent = `正在下载 ${Math.floor(progress.value)}% · 下载时可以继续使用`;
+        const speed = formatSpeed(state.downloadedBytes || 0, state.totalBytes || 0, state.bytesPerSecond || 0);
+        message.textContent = speed
+          ? `正在下载 ${Math.floor(progress.value)}%（${speed}）· 下载时可以继续使用`
+          : `正在下载 ${Math.floor(progress.value)}% · 下载时可以继续使用`;
       } else if (state.phase === "preparing") {
         if (preparingSince === null) preparingSince = Date.now();
         progress.removeAttribute("value");
@@ -227,11 +271,21 @@
       }
       const result = await updateCall("start_update");
       if (result.error) { show(result.error, true); return; }
+      clearTimeout(bgPollTimer);
       updating = true;
       closingUpdate = false;
       checker.disabled = true;
       // 胶囊让位给底部进度条：同一时刻只留一个更新相关的界面
       download.hidden = true;
+      if (result.ready) {
+        updateReady = true;
+        progress.hidden = true;
+        dismiss.disabled = true;
+        message.textContent = "正在更新并重新打开，请稍等…";
+        notice.hidden = false;
+        pollUpdate();
+        return;
+      }
       dismiss.textContent = "取消";
       dismiss.setAttribute("aria-label", "取消更新");
       notice.hidden = false;

@@ -1,0 +1,52 @@
+<section id="plugin-sync-page" class="resume-page plugin-page" hidden aria-label="插件互通">
+  <div class="resume-inner">
+    <header class="plugin-header">
+      <div>
+        <div class="plugin-title-row"><h1>插件互通</h1><span id="plugin-last-scan" class="resume-muted"></span></div>
+        <p class="resume-muted">自动读取 WorkBuddy 已装的国内插件并核对本机配置。新装插件后点「刷新扫描」，勾选目标软件一键同步即可，同步到 Antigravity 时保留原版 Logo。</p>
+      </div>
+      <div class="plugin-header-actions">
+        <button id="plugin-restore" class="workspace-button resume-outline" type="button" disabled>还原上次备份</button>
+        <button id="plugin-refresh" class="workspace-button resume-outline" type="button">刷新扫描</button>
+      </div>
+    </header>
+
+    <div id="plugin-toast" class="plugin-toast" role="status" aria-live="polite" hidden></div>
+
+    <div class="plugin-summary-grid">
+      <div class="plugin-stat-card"><span class="plugin-stat-label">发现插件</span><strong id="plugin-stat-total">0 个</strong><p id="plugin-stat-total-desc" class="resume-muted">扫描 WorkBuddy 与本机命令行套件</p></div>
+      <div class="plugin-stat-card"><span class="plugin-stat-label">已完成就绪</span><strong id="plugin-stat-ready">0 个已就绪</strong><p class="resume-muted">已完成登录或配置，对话中可直接调用</p></div>
+      <div class="plugin-stat-card"><span class="plugin-stat-label">待授权 / 待填密钥</span><strong id="plugin-stat-pending">0 个待处理</strong><p class="resume-muted">点击下方按钮完成一次授权或填写配置即可</p></div>
+    </div>
+
+    <section class="resume-card plugin-targets-card">
+      <div class="resume-card-top">
+        <div><h2>同步目标软件</h2><p class="resume-muted">勾选需要互通的 AI 软件，每次同步前自动备份原配置。</p></div>
+        <button id="plugin-sync-btn" class="workspace-button workspace-primary" type="button">一键同步</button>
+      </div>
+      <div id="plugin-targets-list" class="plugin-targets-list"></div>
+    </section>
+
+    <section class="resume-card">
+      <div class="resume-card-top"><div><h2>已发现插件</h2><p id="plugin-list-hint" class="resume-muted">勾选需要同步的插件；仅限原软件使用的插件已自动标注。</p></div></div>
+      <div id="plugin-cards" class="plugin-cards"></div>
+    </section>
+  </div>
+
+  <dialog id="plugin-byo-dialog" class="release-highlights plugin-byo-dialog" aria-labelledby="plugin-byo-title">
+    <form method="dialog" class="release-inner plugin-byo-form" id="plugin-byo-form">
+      <div class="plugin-byo-head">
+        <div><h2 id="plugin-byo-title">插件配置</h2><p id="plugin-byo-desc" class="resume-muted"></p></div>
+        <button id="plugin-byo-close" class="workspace-button release-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <div id="plugin-byo-fields" class="plugin-byo-fields"></div>
+      <div class="release-foot">
+        <button id="plugin-byo-doc" class="workspace-button release-full" type="button" hidden>打开官方获取页 ↗</button>
+        <div class="plugin-byo-actions">
+          <button id="plugin-byo-cancel" class="workspace-button resume-outline" type="button">取消</button>
+          <button id="plugin-byo-save" class="workspace-button workspace-primary" type="submit">保存并热重载</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+</section>

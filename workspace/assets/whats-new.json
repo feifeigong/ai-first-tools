@@ -2,7 +2,7 @@
   "schema": 1,
   "versions": {
     "windows": "0.4.17",
-    "macos": "0.4.5-macos-preview.33"
+    "macos": "0.4.17-macos-preview.34"
   },
   "title": "大厂级静默预下载与 1 秒无感重启更新",
   "description": "检测到新版后后台静默差量准备，顶栏直接变为「重启更新」；点一下约 1 秒无感秒开，告别漫长下载与刷刷刷等待。",

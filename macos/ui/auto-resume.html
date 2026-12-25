@@ -1,6 +1,16 @@
 <section id="auto-resume-page" class="resume-page" hidden aria-label="续跑与重置">
   <div class="resume-inner">
-    <header class="resume-heading"><img src="assets/codex.png" width="56" height="56" alt="Codex"><div><h1>续跑与重置</h1><p class="resume-muted">Codex 额度恢复后接着做，重置消息及时提醒你。</p></div></header>
+    <section id="reset-forecast-banner" class="reset-forecast-banner" hidden aria-live="polite">
+      <div class="reset-forecast-main">
+        <div class="reset-forecast-kicker"><span class="reset-forecast-dot"></span><span id="reset-forecast-channel">官方重置预告</span><span id="reset-forecast-countdown" class="reset-forecast-countdown"></span></div>
+        <h2 id="reset-forecast-headline"></h2>
+        <p id="reset-forecast-detail" class="resume-muted"></p>
+      </div>
+      <div class="reset-forecast-actions">
+        <button id="reset-forecast-open" class="workspace-button resume-outline" hidden>查看原帖 ↗</button>
+      </div>
+    </section>
+    <header class="resume-heading"><img src="assets/codex.png" width="56" height="56" alt="Codex"><div><h1>续跑与重置</h1><p class="resume-muted">Codex 额度恢复后接着做；同时追踪 Codex（Tibo）与 Gemini（Varun Mohan）官方重置预告与确认。</p></div></header>
     <section class="resume-card" aria-labelledby="resume-name">
       <div class="resume-card-top"><div class="resume-title-line"><h2 id="resume-name">自动续跑</h2><span id="resume-title" class="resume-status">正在确认</span></div><div class="resume-actions"><button id="resume-refresh" class="workspace-button resume-outline">刷新状态</button><button id="resume-running" class="resume-switch" role="switch" aria-label="自动续跑开关" aria-checked="false" disabled></button></div></div>
       <p class="resume-muted resume-explanation">5 小时或周额度用完后等待恢复，到账后接着原来的任务继续。</p>
@@ -12,7 +22,22 @@
       <div class="resume-startup"><div><h3>登录后自动运行</h3><p id="startup-description" class="resume-muted">下次登录电脑时，继续运行上面已开启的功能。</p></div><button id="resume-startup" class="resume-switch" role="switch" aria-label="登录后自动运行开关" aria-checked="false" disabled></button></div>
     </section>
     <section class="resume-card reset-card" aria-labelledby="reset-name">
-      <div class="resume-card-top"><div><h2 id="reset-name">重置消息</h2><p class="resume-muted">关注 Tibo 的重置消息，关掉窗口也会提醒。</p></div><div class="resume-actions"><span class="resume-muted">提醒</span><button id="reset-enabled" class="resume-switch" role="switch" aria-label="重置消息提醒开关" aria-checked="false" disabled></button></div></div>
+      <div class="resume-card-top"><div><h2 id="reset-name">重置监控与日历</h2><p class="resume-muted">同时追踪 Codex（Tibo）与 Gemini（Varun Mohan）官方动态，关掉窗口也会提醒。</p></div><div class="resume-actions"><span class="resume-muted">提醒</span><button id="reset-enabled" class="resume-switch" role="switch" aria-label="重置消息提醒开关" aria-checked="false" disabled></button></div></div>
+      <div class="reset-channels" role="group" aria-label="监控渠道">
+        <button id="reset-channel-codex" class="reset-channel-card" data-channel="codex" type="button">
+          <div class="reset-channel-head"><span class="reset-channel-name">Codex · Tibo <small>@thsottiaux</small></span><span id="reset-codex-badge" class="reset-channel-badge">监听中</span></div>
+          <p id="reset-codex-latest" class="reset-channel-latest">正在读取最新记录…</p>
+        </button>
+        <button id="reset-channel-gemini" class="reset-channel-card" data-channel="gemini" type="button">
+          <div class="reset-channel-head"><span class="reset-channel-name">Gemini · Varun <small>@_mohansolo</small></span><span id="reset-gemini-badge" class="reset-channel-badge">监听中</span></div>
+          <p id="reset-gemini-latest" class="reset-channel-latest">正在读取最新记录…</p>
+        </button>
+      </div>
+      <div class="reset-filter-tabs" role="tablist" aria-label="按渠道筛选">
+        <button id="reset-tab-all" class="reset-filter-tab" role="tab" aria-selected="true" data-filter="all" type="button">全部</button>
+        <button id="reset-tab-codex" class="reset-filter-tab" role="tab" aria-selected="false" data-filter="codex" type="button">Codex · Tibo</button>
+        <button id="reset-tab-gemini" class="reset-filter-tab" role="tab" aria-selected="false" data-filter="gemini" type="button">Gemini · Varun</button>
+      </div>
       <div id="reset-status" class="reset-status" role="status" aria-live="polite"><strong>正在读取重置消息</strong><p class="resume-muted">最近的预告和确认消息会显示在日历里。</p></div>
       <div class="reset-calendar-layout">
         <div class="reset-calendar">
@@ -25,7 +50,7 @@
       </div>
       <div id="reset-recent" class="reset-recent" aria-label="最近的重置记录"></div>
       <footer class="reset-footer"><p id="reset-updated" class="resume-muted">尚未更新</p><button id="reset-refresh" class="workspace-button resume-outline">刷新</button></footer>
-      <p id="reset-error" class="resume-error" role="status" hidden></p>
+      <p id="reset-error" class="reset-error" role="status" hidden></p>
     </section>
     <p class="resume-bottom-note">想等官方重置又保留卡，关闭“自动使用重置卡”即可，自动续跑可以继续开启。电脑关机或休眠期间无法执行。</p>
   </div>

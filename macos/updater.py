@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import hashlib
 import json
@@ -26,6 +27,9 @@ EXECUTABLE = "AI First Tools"
 MAX_PACKAGE = 512 * 1024 * 1024
 PREPARATION_TIMEOUT = 180
 HELPER_READY_TIMEOUT = 180
+PARALLEL_MIN_BYTES = 4 * 1024 * 1024
+PARALLEL_CHUNK_BYTES = 4 * 1024 * 1024
+PARALLEL_WORKERS = 6
 _audit_state = None
 
 
@@ -134,13 +138,131 @@ class DownloadRedirect(HTTPRedirectHandler):
         return super().redirect_request(request, response, code, message, headers, newurl)
 
 
-def download(asset: dict, path: Path, progress, cancelled) -> None:
+def _try_parallel_range_download(asset: dict, path: Path, progress, cancelled, on_stats=None) -> bool:
+    size = int(asset["size"])
+    if size < PARALLEL_MIN_BYTES:
+        return False
+    url = asset["url"]
+    opener = build_opener(DownloadRedirect(), HTTPSHandler(context=updates.tls_context()))
+    probe_req = Request(url, headers={"User-Agent": "AI-First-Tools-macOS", "Range": "bytes=0-0"})
+    try:
+        with opener.open(probe_req, timeout=20) as resp:
+            if getattr(resp, "status", None) != 206:
+                return False
+            resolved_url = resp.geturl()
+            if not safe_download_url(resolved_url):
+                raise UpdateError("更新下载地址不符合安全要求。")
+            cr = resp.headers.get("Content-Range", "") if resp.headers else ""
+            if not cr.startswith("bytes 0-0/") or cr.split("/", 1)[1].strip() != str(size):
+                return False
+            _ = resp.read(2)
+    except UpdateError:
+        raise
+    except Exception:
+        return False
+
+    ranges = [(start, min(size - 1, start + PARALLEL_CHUNK_BYTES - 1)) for start in range(0, size, PARALLEL_CHUNK_BYTES)]
+    url_lock = threading.Lock()
+    state_lock = threading.Lock()
+    write_lock = threading.Lock()
+    resolved_holder = [resolved_url]
+    received = [0]
+    started = time.monotonic()
+    last_report = [0.0]
+
+    with path.open("xb") as output:
+        output.truncate(size)
+        fd = output.fileno()
+
+        def fetch_chunk(bounds: tuple[int, int]) -> None:
+            start, end = bounds
+            expected_len = end - start + 1
+            for attempt in range(3):
+                if cancelled.is_set():
+                    raise Cancelled("已取消下载，当前版本可以继续使用。")
+                if time.monotonic() - started > 900:
+                    raise UpdateError("下载超时，请稍后再试。当前版本未改动。")
+                with url_lock:
+                    target_url = resolved_holder[0] if attempt == 0 else url
+                chunk_opener = build_opener(DownloadRedirect(), HTTPSHandler(context=updates.tls_context()))
+                req = Request(target_url, headers={"User-Agent": "AI-First-Tools-macOS", "Range": f"bytes={start}-{end}"})
+                try:
+                    with chunk_opener.open(req, timeout=30) as resp:
+                        if getattr(resp, "status", None) != 206:
+                            raise OSError("Range not honored")
+                        final_url = resp.geturl()
+                        if not safe_download_url(final_url):
+                            raise UpdateError("更新下载地址不符合安全要求。")
+                        with url_lock:
+                            resolved_holder[0] = final_url
+                        buf = bytearray()
+                        while len(buf) < expected_len:
+                            if cancelled.is_set():
+                                raise Cancelled("已取消下载，当前版本可以继续使用。")
+                            block = resp.read(min(256 * 1024, expected_len - len(buf)))
+                            if not block:
+                                break
+                            buf.extend(block)
+                        if len(buf) != expected_len:
+                            raise OSError("Truncated range response")
+                        data = bytes(buf)
+                        if hasattr(os, "pwrite"):
+                            os.pwrite(fd, data, start)
+                        else:
+                            with write_lock:
+                                output.seek(start)
+                                output.write(data)
+                        with state_lock:
+                            received[0] += expected_len
+                            now = time.monotonic()
+                            if received[0] >= size or now - last_report[0] >= 0.08:
+                                last_report[0] = now
+                                elapsed = max(0.05, now - started)
+                                pct = received[0] * 100.0 / size
+                                progress(pct)
+                                if on_stats is not None:
+                                    on_stats(received[0], size, received[0] / elapsed)
+                        return
+                except (Cancelled, UpdateError):
+                    raise
+                except Exception:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.35 * (attempt + 1))
+
+        with ThreadPoolExecutor(max_workers=PARALLEL_WORKERS) as pool:
+            futures = [pool.submit(fetch_chunk, r) for r in ranges]
+            for fut in futures:
+                fut.result()
+        output.flush()
+        os.fsync(fd)
+
+    if received[0] != size:
+        raise UpdateError("更新文件大小不符合要求。")
+    with path.open("rb") as verify_handle:
+        actual_digest = hashlib.file_digest(verify_handle, "sha256").hexdigest()
+    if actual_digest != asset["digest"]:
+        raise UpdateError("更新包未通过完整性校验，旧版未改动。请重新下载。")
+    return True
+
+
+def download(asset: dict, path: Path, progress, cancelled, *, on_stats=None) -> None:
     if not safe_download_url(asset["url"]):
         raise UpdateError("更新下载地址不符合安全要求。")
+    try:
+        if _try_parallel_range_download(asset, path, progress, cancelled, on_stats=on_stats):
+            return
+    except (Cancelled, UpdateError):
+        path.unlink(missing_ok=True)
+        raise
+    except Exception:
+        path.unlink(missing_ok=True)
+
     opener = build_opener(DownloadRedirect(), HTTPSHandler(context=updates.tls_context()))
     digest = hashlib.sha256()
     received = 0
     started = time.monotonic()
+    last_report = 0.0
     try:
         with opener.open(Request(asset["url"], headers={"User-Agent": "AI-First-Tools-macOS"}), timeout=30) as response, path.open("xb") as output:
             if not safe_download_url(response.geturl()):
@@ -158,7 +280,12 @@ def download(asset: dict, path: Path, progress, cancelled) -> None:
                     raise UpdateError("更新文件大小不符合要求。")
                 output.write(block)
                 digest.update(block)
-                progress(received * 100 / asset["size"])
+                now = time.monotonic()
+                if received >= asset["size"] or now - last_report >= 0.08:
+                    last_report = now
+                    progress(received * 100 / asset["size"])
+                    if on_stats is not None:
+                        on_stats(received, asset["size"], received / max(0.05, now - started))
             output.flush()
             os.fsync(output.fileno())
         if received != asset["size"] or digest.hexdigest() != asset["digest"]:
@@ -241,30 +368,72 @@ def write_json(path: Path, value: dict) -> None:
 
 def fingerprint(bundle: Path, control=None) -> str:
     checkpoint(control)
-    digest = hashlib.sha256()
+    entries: list[tuple[str, Path, str]] = []
+    regular_files: list[Path] = []
     for directory, folders, files in os.walk(bundle, followlinks=False):
         for name in sorted([*folders, *files]):
             checkpoint(control)
             path = Path(directory) / name
-            digest.update(path.relative_to(bundle).as_posix().encode())
+            rel = path.relative_to(bundle).as_posix()
             if path.is_symlink():
-                digest.update(os.readlink(path).encode())
+                entries.append((rel, path, "link"))
             elif path.is_file():
-                with path.open("rb") as handle:
-                    if control is None:
-                        content_digest = hashlib.file_digest(handle, "sha256")
-                    else:
-                        content_digest = hashlib.sha256()
-                        while True:
-                            control.checkpoint()
-                            block = handle.read(1024 * 1024)
-                            if not block:
-                                break
-                            content_digest.update(block)
-                    digest.update(content_digest.digest())
-                digest.update(str(path.stat().st_mode).encode())
+                entries.append((rel, path, "file"))
+                regular_files.append(path)
+            else:
+                entries.append((rel, path, "dir"))
         folders.sort()
+
+    def hash_one(path: Path) -> tuple[bytes, bytes]:
+        checkpoint(control)
+        with path.open("rb") as handle:
+            if control is None:
+                content_digest = hashlib.file_digest(handle, "sha256")
+            else:
+                content_digest = hashlib.sha256()
+                while True:
+                    control.checkpoint()
+                    block = handle.read(1024 * 1024)
+                    if not block:
+                        break
+                    content_digest.update(block)
+        return content_digest.digest(), str(path.stat().st_mode).encode()
+
+    file_hashes: dict[Path, tuple[bytes, bytes]] = {}
+    if len(regular_files) >= 8:
+        workers = min(8, max(4, os.cpu_count() or 4))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for path, result in zip(regular_files, pool.map(hash_one, regular_files)):
+                file_hashes[path] = result
+    else:
+        for path in regular_files:
+            file_hashes[path] = hash_one(path)
+
+    digest = hashlib.sha256()
+    for rel, path, kind in entries:
+        checkpoint(control)
+        digest.update(rel.encode())
+        if kind == "link":
+            digest.update(os.readlink(path).encode())
+        elif kind == "file":
+            content_bytes, mode_bytes = file_hashes[path]
+            digest.update(content_bytes)
+            digest.update(mode_bytes)
     return digest.hexdigest()
+
+
+def clone_or_copy(source: Path, destination: Path, control=None) -> None:
+    """Use APFS copy-on-write clone (~10 ms, 0 extra bytes) on same volume, else ditto."""
+    if sys.platform == "darwin":
+        try:
+            if source.stat().st_dev == destination.parent.stat().st_dev:
+                command(["/bin/cp", "-cR", str(source), str(destination)], control=control)
+                if destination.exists():
+                    return
+        except (OSError, subprocess.CalledProcessError):
+            if destination.exists():
+                shutil.rmtree(destination, ignore_errors=True)
+    command(["/usr/bin/ditto", str(source), str(destination)], control=control)
 
 
 def stage_bundle(target: Path, candidate: Path, version: str, current: str, architecture: str, directory: Path, control=None) -> Path:
@@ -280,12 +449,12 @@ def stage_bundle(target: Path, candidate: Path, version: str, current: str, arch
     if control:
         control.step("copying", 40, "复制新版文件")
     if candidate != staged:
-        command(["/usr/bin/ditto", str(candidate), str(staged)], control=control)
+        clone_or_copy(candidate, staged, control=control)
     helper = directory / "helper.app"
     if control:
         control.step("preparing_helper", 55, "准备更新程序")
     # The verified incoming build supplies fixes to the updater itself.
-    command(["/usr/bin/ditto", str(staged), str(helper)], control=control)
+    clone_or_copy(staged, helper, control=control)
     if control:
         control.step("verifying", 70, "复核更新文件")
     validate_app(staged, version, architecture, control=control)
@@ -302,6 +471,56 @@ def stage_bundle(target: Path, candidate: Path, version: str, current: str, arch
     return job
 
 
+def prepared_pointer_path() -> Path:
+    return state_root() / "prepared-latest.json"
+
+
+def save_prepared_pointer(target: Path, current: str, version: str, job: Path) -> None:
+    try:
+        state_root().mkdir(parents=True, exist_ok=True)
+        ptr = prepared_pointer_path()
+        if ptr.is_file() and not ptr.is_symlink():
+            try:
+                old = json.loads(ptr.read_text(encoding="utf-8"))
+                old_job = Path(old.get("job", ""))
+                if old_job.parent != job.parent and old_job.parent.is_dir():
+                    _discard_preparation(old_job.parent, target.parent)
+            except (OSError, ValueError):
+                pass
+        write_json(ptr, {"target": str(target), "current": current, "version": version, "job": str(job)})
+    except OSError:
+        pass
+
+
+def clear_prepared_pointer() -> None:
+    try:
+        prepared_pointer_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def try_reuse_prepared(target: Path, current: str, version: str) -> Path | None:
+    ptr = prepared_pointer_path()
+    try:
+        if not ptr.is_file() or ptr.is_symlink() or ptr.stat().st_size > 8192:
+            return None
+        info = json.loads(ptr.read_text(encoding="utf-8"))
+        if info.get("target") != str(target) or info.get("current") != current or info.get("version") != version:
+            return None
+        job = Path(info["job"])
+        if not job.is_file() or not (job.parent / "candidate.app").is_dir() or not (job.parent / "helper.app").is_dir():
+            return None
+        data = read_job(job)
+        snapshot = target.stat()
+        if snapshot.st_dev != data["device"] or snapshot.st_ino != data["inode"]:
+            return None
+        data["parentPid"] = os.getpid()
+        write_json(job, data)
+        return job
+    except Exception:
+        return None
+
+
 def _discard_preparation(directory: Path, parent: Path) -> None:
     # Only this attempt's private staging directory is eligible; mounted images stay intact.
     try:
@@ -313,7 +532,7 @@ def _discard_preparation(directory: Path, parent: Path) -> None:
         pass
 
 
-def prepare(target: Path, package: dict, current: str, progress, cancelled, *, download_asset=None) -> Path:
+def prepare(target: Path, package: dict, current: str, progress, cancelled, *, download_asset=None, on_stats=None) -> Path:
     directory = Path(tempfile.mkdtemp(prefix=".ai-first-update-", dir=target.parent))
     directory.chmod(0o700)
     mount = directory / "mount"
@@ -329,7 +548,10 @@ def prepare(target: Path, package: dict, current: str, progress, cancelled, *, d
         if len(matches) != 1 or re.fullmatch(pattern, matches[0]) is None:
             raise UpdateError("发布校验文件与更新包不匹配。")
         dmg = directory / "update.dmg"
-        downloader(package["dmg"], dmg, lambda value: progress("downloading", value), cancelled)
+        if download_asset is None and on_stats is not None:
+            download(package["dmg"], dmg, lambda value: progress("downloading", value), cancelled, on_stats=on_stats)
+        else:
+            downloader(package["dmg"], dmg, lambda value: progress("downloading", value), cancelled)
         control = Preparation(cancelled, progress)
         control.step("mounting", 5, "打开安装包")
         mount.mkdir()
@@ -400,7 +622,7 @@ def start_helper(job: Path) -> subprocess.Popen:
                     return process
             if process.poll() is not None:
                 break
-            time.sleep(0.1)
+            time.sleep(0.03)
         raise UpdateError("更新程序还没准备好，旧版不会关闭。请稍后重试。")
     except Exception:
         stop_helper(process)
@@ -535,19 +757,21 @@ def replace_bundle(job: Path, relaunch=None, verified=None) -> bool:
         snapshot = target.stat()
         if snapshot.st_dev != data["device"] or snapshot.st_ino != data["inode"] or backup.exists():
             raise UpdateError("当前应用已变化，更新没有执行。")
-        validate_app(target, data["current"], data["architecture"])
-        validate_app(candidate, data["version"], data["architecture"])
-        if fingerprint(target) != data["originalDigest"] or fingerprint(candidate) != data["candidateDigest"]:
-            raise UpdateError("应用在下载后发生变化，更新没有执行。")
-        phase = "preflight"
-        if verified != (data['nonce'],data['originalDigest'],data['candidateDigest']):
-            preflight(job,data)
+        already_verified = verified == (data['nonce'], data['originalDigest'], data['candidateDigest'])
+        if not already_verified:
+            validate_app(target, data["current"], data["architecture"])
+            validate_app(candidate, data["version"], data["architecture"])
+            if fingerprint(target) != data["originalDigest"] or fingerprint(candidate) != data["candidateDigest"]:
+                raise UpdateError("应用在下载后发生变化，更新没有执行。")
+            phase = "preflight"
+            preflight(job, data)
         phase = "replacement"
         atomic_swap(target, candidate)
         moved = True
         phase = "backup"
         candidate.rename(backup)
         previous = backup
+        clear_prepared_pointer()
         phase = "relaunch"
         (relaunch or relaunch_app)(target)
         restored=restore_runtime(target,data,directory)
@@ -627,7 +851,7 @@ def _wait_and_replace(job: Path, data: dict, verified=None) -> int:
             write_json(state_root() / "result.json", {"success": False, "version": data["current"], "phase": "parent_exit", "errorCode": "timeout", "message": "软件尚未关闭，本次更新没有执行。"})
             restore_runtime(Path(data['target']),data,job.parent)
             return 1
-        time.sleep(0.25)
+        time.sleep(0.03)
     audit = data.get("audit") is True
     if audit:
         target = Path(data["target"])

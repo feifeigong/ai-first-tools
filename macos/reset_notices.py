@@ -134,13 +134,27 @@ class Client:
         return result
 
     def open_post(self, identity: str):
-        if not re.fullmatch(r'[1-9][0-9]{14,19}', identity): raise NoticeError('找不到这条重置消息。')
+        if not isinstance(identity, str) or not identity or len(identity) > 120:
+            raise NoticeError('找不到这条重置消息。')
         result = self.request()
         event = next((e for e in result['events'] if e.get('id') == identity), None)
-        if event is None or event.get('url') != 'https://x.com/thsottiaux/status/' + identity:
+        if event is None:
+            raise NoticeError('找不到这条重置消息。')
+        url = str(event.get('url') or '')
+        allowed = False
+        if re.fullmatch(r'[1-9][0-9]{14,19}', identity):
+            allowed = url in (
+                'https://x.com/thsottiaux/status/' + identity,
+                'https://x.com/_mohansolo/status/' + identity,
+            )
+        elif identity.startswith('gemini:'):
+            allowed = url in ('https://geminireset.app/', 'https://geminireset.org/') or bool(
+                re.fullmatch(r'https://x\.com/_mohansolo/status/[1-9][0-9]{14,19}', url)
+            )
+        if not allowed:
             raise NoticeError('这条消息的来源暂时无法核对。')
         from core.common import open_external
-        open_external(event['url'])
+        open_external(url)
         return {'ok': True}
 
 

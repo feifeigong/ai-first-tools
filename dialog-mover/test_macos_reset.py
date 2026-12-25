@@ -199,6 +199,14 @@ class MacResetTests(unittest.TestCase):
             value['events'][0]['url'] = 'https://x.com/thsottiaux/status/'+identity
             self.assertTrue(client.open_post(identity)['ok'])
             opened.assert_called_once_with(value['events'][0]['url'])
+            # Also accepts verified cached Gemini events and rejects untrusted Gemini URLs.
+            opened.reset_mock()
+            value['events'].append({'id':'gemini:2026-12-06','url':'https://evil.invalid/'})
+            with self.assertRaises(notices.NoticeError): client.open_post('gemini:2026-12-06')
+            opened.assert_not_called()
+            value['events'][-1]['url'] = 'https://geminireset.app/'
+            self.assertTrue(client.open_post('gemini:2026-12-06')['ok'])
+            opened.assert_called_once_with('https://geminireset.app/')
 
     def test_popup_only_disables_cards_after_the_explicit_user_button(self):
         alert = {'id':'2113162413008884099','url':'https://x.com/thsottiaux/status/2113162413008884099',

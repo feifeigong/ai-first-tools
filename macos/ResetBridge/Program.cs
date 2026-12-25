@@ -41,6 +41,14 @@ internal static class Program
             item.Badge, item.Heading, item.Detail, item.TimeText, item.Note, item.Url, item.PublishedAt,
             publishedLabel = ResetNewsPresentation.BeijingStamp(item.PublishedAt)
         }),
+        activeForecasts = ResetCalendarModel.ActiveForecasts(snapshot.Items, now).Select(item => new
+        {
+            item.CalendarEvent.Id, item.CalendarEvent.Channel, item.CalendarEvent.SourceLabel,
+            item.PillText, item.Headline, item.HeroTime, item.CountdownText,
+            item.CalendarEvent.TimeText, item.CalendarEvent.Detail, item.CalendarEvent.Note, item.CalendarEvent.Url,
+            date = item.CalendarEvent.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            publishedLabel = ResetNewsPresentation.BeijingStamp(item.CalendarEvent.PublishedAt)
+        }),
         alert = alert is null ? null : View(alert, now)
     };
 

@@ -567,6 +567,73 @@ class MacUpdaterTests(unittest.TestCase):
         api._window.destroy.assert_not_called()
         self.assertTrue(api.can_close())
 
+    def test_parallel_range_download_assembles_verified_chunks_and_falls_back_on_200(self):
+        payload = os.urandom(300 * 1024)
+        digest = hashlib.sha256(payload).hexdigest()
+        url = f"{updates.REPOSITORY}/releases/download/v0.4.17/test-mac.dmg"
+        cdn_url = "https://release-assets.githubusercontent.com/mac-test?token=synthetic"
+        range_calls = []
+        allow_range = True
+
+        class FakeResp:
+            def __init__(self, status, data, final_url, headers=None):
+                self.status = status
+                self._data = data
+                self._pos = 0
+                self._url = final_url
+                self.headers = headers or {}
+            def geturl(self): return self._url
+            def read(self, n=-1):
+                if n < 0:
+                    chunk = self._data[self._pos:]
+                    self._pos = len(self._data)
+                    return chunk
+                chunk = self._data[self._pos:self._pos + n]
+                self._pos += len(chunk)
+                return chunk
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+
+        class FakeOpener:
+            def open(self, req, timeout=30):
+                rng = req.get_header("Range")
+                if allow_range and rng and rng.startswith("bytes="):
+                    start, end = map(int, rng[6:].split("-"))
+                    range_calls.append((start, end))
+                    return FakeResp(206, payload[start:end + 1], cdn_url, {"Content-Range": f"bytes {start}-{end}/{len(payload)}"})
+                return FakeResp(200, payload, cdn_url)
+
+        stats_seen = []
+        dest = self.root / "parallel.dmg"
+        with patch.object(updater, "PARALLEL_MIN_BYTES", 64 * 1024), \
+             patch.object(updater, "PARALLEL_CHUNK_BYTES", 100 * 1024), \
+             patch.object(updater, "build_opener", return_value=FakeOpener()), \
+             patch.object(updates, "tls_context", return_value=Mock()):
+            updater.download({"url": url, "size": len(payload), "digest": digest}, dest, lambda p: None, threading.Event(),
+                             on_stats=lambda dl, tot, bps: stats_seen.append((dl, tot, bps)))
+        self.assertEqual(dest.read_bytes(), payload)
+        self.assertGreaterEqual(len(range_calls), 4)  # 1 probe + 3 chunks
+        self.assertTrue(any(dl == len(payload) and tot == len(payload) for dl, tot, _ in stats_seen))
+
+        # Without Range support (200 OK) -> falls back cleanly to single-stream download.
+        allow_range = False
+        fallback_dest = self.root / "fallback.dmg"
+        with patch.object(updater, "PARALLEL_MIN_BYTES", 64 * 1024), \
+             patch.object(updater, "build_opener", return_value=FakeOpener()), \
+             patch.object(updates, "tls_context", return_value=Mock()):
+            updater.download({"url": url, "size": len(payload), "digest": digest}, fallback_dest, lambda p: None, threading.Event())
+        self.assertEqual(fallback_dest.read_bytes(), payload)
+
+    def test_replace_bundle_skips_redundant_rescan_when_preflight_verified(self):
+        target, candidate, job = self.job()
+        data = updater.read_job(job)
+        verified = (data["nonce"], data["originalDigest"], data["candidateDigest"])
+        with patch.object(updater, "validate_app") as val, patch.object(updater, "fingerprint") as fp:
+            self.assertTrue(updater.replace_bundle(job, lambda app: None, verified=verified))
+            val.assert_not_called()
+            fp.assert_not_called()
+        self.assertEqual(json.loads((target / "Contents/Resources/version.json").read_text())["release"], "0.4.0-macos-preview.3")
+
 
 if __name__ == "__main__":
     unittest.main()

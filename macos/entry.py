@@ -54,6 +54,7 @@ import updates
 import updater
 import auto_resume
 import reset_notices
+import plugin_sync
 
 ROOT = Path(getattr(sys, "_MEIPASS", PROJECT / "artifacts" / "macos" / "resources"))
 
@@ -96,6 +97,65 @@ class MacApi(Api):
         if self._smoke: return {'ok': True}
         try: return reset_notices.Client().open_post(identity)
         except Exception: return {'error': '暂时无法打开原帖，请稍后再试。'}
+
+    def plugin_sync_scan(self) -> dict:
+        if self._smoke:
+            return {
+                'ok': True, 'workBuddyDetected': False, 'nodeDetected': False, 'pythonDetected': True,
+                'targets': [
+                    {'id': 'codex', 'displayName': 'Codex', 'detected': False, 'selected': False, 'detail': '合成冒烟隔离环境'},
+                    {'id': 'antigravity', 'displayName': 'Antigravity', 'detected': False, 'selected': False, 'detail': '合成冒烟隔离环境'},
+                    {'id': 'claude', 'displayName': 'Claude Code', 'detected': False, 'selected': False, 'detail': '合成冒烟隔离环境'},
+                ],
+                'plugins': [], 'hasBackup': False, 'latestBackupLabel': '', 'byoEnvKeys': [],
+            }
+        try:
+            return plugin_sync.PluginSyncEngine().scan()
+        except Exception:
+            return {'ok': False, 'error': '插件扫描暂时未完成，请稍后重试。'}
+
+    def plugin_sync_apply(self, plugin_ids=None, target_ids=None) -> dict:
+        if self._smoke:
+            return {'ok': True, 'success': True, 'summary': '合成隔离环境未写入真实配置', 'warnings': []}
+        try:
+            return plugin_sync.PluginSyncEngine().sync(plugin_ids, target_ids)
+        except Exception:
+            return {'ok': False, 'success': False, 'summary': '同步未完成，请检查文件权限后重试。', 'warnings': []}
+
+    def plugin_sync_restore(self) -> dict:
+        if self._smoke:
+            return {'ok': True, 'message': '合成隔离环境无需还原'}
+        try:
+            return plugin_sync.PluginSyncEngine().restore_latest_backup()
+        except Exception:
+            return {'ok': False, 'message': '还原备份失败，请稍后重试。'}
+
+    def plugin_sync_save_byo(self, plugin_id: str, values: dict) -> dict:
+        if self._smoke:
+            return {'ok': True, 'message': '合成隔离环境已保存'}
+        try:
+            return plugin_sync.PluginSyncEngine().save_byo_config(plugin_id, values or {})
+        except Exception:
+            return {'ok': False, 'message': '保存配置失败，请重试。'}
+
+    def plugin_sync_login(self, plugin_id: str) -> dict:
+        if self._smoke:
+            return {'ok': True, 'message': '合成隔离环境未发起真实登录'}
+        try:
+            return plugin_sync.PluginSyncEngine().launch_login(plugin_id)
+        except Exception:
+            return {'ok': False, 'message': '暂时无法发起登录，请稍后重试。'}
+
+    def plugin_sync_open_doc(self, url: str) -> dict:
+        if self._smoke:
+            return {'ok': True}
+        if isinstance(url, str) and url.startswith('https://'):
+            try:
+                open_external(url)
+                return {'ok': True}
+            except (OSError, subprocess.SubprocessError):
+                pass
+        return {'ok': False}
 
     def auto_resume_control(self, operation: str = 'status') -> dict:
         if getattr(self,'_handing_off',False) and operation!='status':return {'error':'正在更新，请完成后再操作。'}
@@ -148,6 +208,8 @@ class MacApi(Api):
         self._update_failure = None
         self._helper_prepared = False
         self._release_highlights = None
+        self._background_prepare = False
+        self._auto_prepare_updates = True
 
     def release_notes(self) -> dict:
         return self._release_highlights.info() if self._release_highlights else {}
@@ -184,8 +246,36 @@ class MacApi(Api):
             package = updater.package_from_release(result) if result.get("available") else None
             self._release = result.get("url")
             self._package = package
+            can_install = self._package is not None and bool(getattr(sys, "frozen", False))
+            ready_version = None
+            bg_preparing = False
+            if can_install and self._package is not None:
+                with self._update_gate:
+                    if self._prepared is not None and self._update_state.get("phase") == "ready":
+                        try:
+                            if updater.read_job(self._prepared).get("version") == self._package["version"]:
+                                ready_version = self._package["version"]
+                        except Exception:
+                            self._prepared = None
+                    if ready_version is None:
+                        try:
+                            target = updater.running_bundle()
+                            reused = updater.try_reuse_prepared(target, version_info()["release"], self._package["version"])
+                            if reused is not None:
+                                self._prepared = reused
+                                self._update_state = {"phase": "ready", "progress": 100, "background": True, "version": self._package["version"]}
+                                ready_version = self._package["version"]
+                            elif self._auto_prepare_updates and self._update_state.get("phase") not in ("downloading", "preparing", "ready", "starting", "restarting"):
+                                self._start_background_prepare_locked(target, dict(self._package))
+                                bg_preparing = True
+                            elif self._background_prepare and self._update_state.get("phase") in ("downloading", "preparing"):
+                                bg_preparing = True
+                        except updater.UpdateError:
+                            pass
             return {**{key: value for key, value in result.items() if key != "assets"},
-                    "canInstall": self._package is not None and bool(getattr(sys, "frozen", False))}
+                    "canInstall": can_install,
+                    "prepared": ready_version == (self._package or {}).get("version") if ready_version else False,
+                    "backgroundPreparing": bg_preparing}
         except (OSError, ValueError, TypeError, ImportError) as error:
             result = updates.failure(error)
             retained = self._package is not None and result["errorCode"] in ("timeout", "dns", "network", "http", "rate_limit", "tls", "certificate")
@@ -229,12 +319,26 @@ class MacApi(Api):
             if self._handing_off: return {'error': '正在更新并重启，请稍等。'}
             return super().start_full_from_memory(target, directory)
 
+    def _start_background_prepare_locked(self, target: Path, package: dict) -> None:
+        self._update_cancel.clear()
+        self._background_prepare = True
+        self._update_state = {"phase": "downloading", "progress": 0, "background": True, "version": package["version"]}
+        threading.Thread(target=self._prepare_update, args=(target, package, True), daemon=True).start()
+
     def start_update(self) -> dict:
         with self._update_gate:
             if not self._update_audit and version_info().get('developmentPreview') is True:
                 return {'error': '这是独立本地预览，请在正式版中检查更新。'}
-            if self._update_state["phase"] in ("downloading", "preparing", "ready", "starting", "restarting"):
-                return {"ok": True}
+            phase = self._update_state.get("phase")
+            if phase == "ready" and self._prepared is not None:
+                self._background_prepare = False
+                self._update_state["background"] = False
+                return {"ok": True, "ready": True}
+            if phase in ("downloading", "preparing", "starting", "restarting"):
+                # Seamlessly attach foreground UI to in-flight silent background download.
+                self._background_prepare = False
+                self._update_state["background"] = False
+                return {"ok": True, "attached": True}
             if self._package is None:
                 return {"error": "请先检查更新。此版本没有完整的自动更新包时，可以打开下载页。"}
             try:
@@ -243,34 +347,56 @@ class MacApi(Api):
                 return {"error": str(error)}
             package = dict(self._package)
             self._update_cancel.clear()
-            self._update_state = {"phase": "downloading", "progress": 0}
-            threading.Thread(target=self._prepare_update, args=(target, package), daemon=True).start()
+            self._background_prepare = False
+            self._update_state = {"phase": "downloading", "progress": 0, "background": False, "version": package["version"]}
+            threading.Thread(target=self._prepare_update, args=(target, package, False), daemon=True).start()
             return {"ok": True}
 
-    def _prepare_update(self, target: Path, package: dict) -> None:
+    def _prepare_update(self, target: Path, package: dict, background: bool = False) -> None:
+        stats = {"downloaded": 0, "total": 0, "bps": 0.0}
+
+        def on_stats(downloaded: int, total: int, bps: float) -> None:
+            stats["downloaded"] = downloaded
+            stats["total"] = total
+            stats["bps"] = bps
+
         def progress(phase, value, step=None):
             with self._update_gate:
-                self._update_state = {"phase": phase, "progress": value, "step": step,
-                                      "cancelRequested": self._update_cancel.is_set()}
+                self._update_state = {
+                    "phase": phase, "progress": value, "step": step,
+                    "cancelRequested": self._update_cancel.is_set(),
+                    "background": self._background_prepare,
+                    "version": package["version"],
+                    "downloadedBytes": stats["downloaded"],
+                    "totalBytes": stats["total"],
+                    "bytesPerSecond": stats["bps"],
+                }
                 if self._update_audit and step:
                     self._update_trace.append(step)
         try:
             job = updater.prepare(target, package, version_info()["release"], progress, self._update_cancel,
-                                  download_asset=self._update_download)
+                                  download_asset=self._update_download, on_stats=on_stats)
             if self._update_audit:
                 data = updater.read_job(job)
                 data["audit"] = True
                 updater.write_json(job, data)
+            else:
+                updater.save_prepared_pointer(target, version_info()["release"], package["version"], job)
             with self._update_gate:
                 if self._update_cancel.is_set():
                     updater.discard(job)
                     raise updater.Cancelled("已取消下载，当前版本可以继续使用。")
                 self._prepared = job
-                self._update_state = {"phase": "ready", "progress": 100}
+                self._update_state = {"phase": "ready", "progress": 100, "background": self._background_prepare, "version": package["version"]}
         except Exception as error:
             message = str(error) if isinstance(error, updater.UpdateError) else updates.failure(error)["error"] if isinstance(error, (OSError, ValueError, ImportError)) else "更新准备未完成，请检查文件权限和磁盘空间。当前版本未改动。"
             with self._update_gate:
-                self._update_state = {"phase": "error", "progress": 0, "error": message}
+                if self._background_prepare:
+                    # Silent background failure stays quiet; user can manually click to retry.
+                    self._background_prepare = False
+                    self._update_state = {"phase": "idle", "progress": 0}
+                else:
+                    self._update_state = {"phase": "error", "progress": 0, "error": message}
 
     def update_status(self) -> dict:
         with self._update_gate:
@@ -374,7 +500,7 @@ class MacApi(Api):
 
 def self_check(report: Path) -> bool:
     info = version_info()
-    required = ("ui/index.html", "ui/app.js", "ui/workspace.js", "ui/workspace.css", "ui/assets/ai-first.png", "bin/txcript", 'ui/auto-resume.js','ui/reset-notices.js','ui/reset-notices.css','ui/assets/codex.png','reset-news/AI.First.ResetBridge','reset-news/AI.First.ResetBridge.deps.json','auto-resume-native/LICENSE','auto-resume-native/NOTICE')
+    required = ("ui/index.html", "ui/app.js", "ui/workspace.js", "ui/workspace.css", "ui/assets/ai-first.png", "bin/txcript", 'ui/auto-resume.js','ui/reset-notices.js','ui/reset-notices.css','ui/plugin-sync.js','ui/plugin-sync.css','ui/assets/codex.png','reset-news/AI.First.ResetBridge','reset-news/AI.First.ResetBridge.deps.json','auto-resume-native/LICENSE','auto-resume-native/NOTICE')
     checks = {name: (ROOT / name).is_file() for name in required}
     from codex_auto_resume.paths import bundled_codex
     checks['bundledAutoResumeRuntime'] = bundled_codex().is_file()
@@ -513,8 +639,13 @@ def smoke_check(window, api: MacApi, report: Path) -> None:
                       if(document.getElementById('resume-running').getAttribute('aria-checked')!=='false')throw Error('unexpected_resume');
                       toggle.click();await poll(()=>!toggle.disabled&&toggle.getAttribute('aria-checked')==='true');
                       document.getElementById('reset-today').click();
-                      window.__RESET_SMOKE__=document.querySelectorAll('.reset-day').length===42&&!!document.querySelector('.reset-day[aria-pressed="true"]');
+                      const resetOk=document.querySelectorAll('.reset-day').length===42&&!!document.querySelector('.reset-day[aria-pressed="true"]');
+                      const pluginPage=document.getElementById('plugin-sync-page');
+                      document.getElementById('workspace-plugins').click();
+                      await poll(()=>!pluginPage.hidden&&document.querySelectorAll('.plugin-target-chip').length===3);
                       document.getElementById('workspace-mover').click();
+                      await poll(()=>pluginPage.hidden);
+                      window.__RESET_SMOKE__=resetOk;
                     })().catch(()=>window.__RESET_SMOKE__=false);''')
                     reset_ui=False
                     for _ in range(80):

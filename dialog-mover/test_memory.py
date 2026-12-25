@@ -513,7 +513,10 @@ class MemoryTests(unittest.TestCase):
             refresh.return_value = "requested"
             self.assertTrue(api.open_memory_desktop()["refreshed"])
             refresh.assert_called_with(passive=True)
-            pause.assert_called_once_with(1)
+            pause.assert_not_called()
+            opened.assert_not_called()
+            refresh.return_value = "not-running"
+            self.assertFalse(api.open_memory_desktop()["refreshed"])
             self.assertEqual(opened.call_count, 1)
 
     def test_failed_reindex_or_partial_export_cannot_replace_saved_original(self):
