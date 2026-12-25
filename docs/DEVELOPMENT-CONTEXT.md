@@ -1,5 +1,15 @@
 # 完整开发背景、产品决策与架构
 
+## 2026-12-25：Windows 0.4.16 发布（修复 DeepSeek 官方/社区版 v3/v4 会话读取为 0 的问题）
+
+面向 Windows 端发布 `0.4.16`，解决新装 DeepSeek Harness（官方桌面端）在对话搬家侧栏读取数量为 `0`（以及老用户漏读新版会话）的问题：
+
+- **问题根因**：DeepSeek Harness 新版按代数命名会话日志（`session.v3.jsonl.zstd`、`session.v4.jsonl.zstd` 及明文 `.jsonl`），而旧版 `dialog-mover/core/dsh.py` 仅扫描 `session.jsonl.zstd`，且未读取 `DSH_HOME` 环境变量。
+- **改动内容**：
+  - `dialog-mover/core/dsh.py`：新增 `_parse_log_rank` / `_iter_session_logs` 识别全部代数（`session.jsonl[.zstd]`、`session.vN.jsonl[.zstd]`），在同一会话目录下自动选择最高代数文件去重并忽略 `.tmp`；`_read_events` 兼容 zstd 压缩与明文 JSONL 及流式写入尾部残行；`groups` 隔离单个损坏文件并避免二次全盘扫描；无 `session/title` 时以首条用户提问首行作为标题回退；`official_root()` 优先支持 `DSH_HOME` 环境变量。
+  - `dialog-mover/test_zcode_dsh.py`：新增隔离合成回归用例，覆盖纯 `v4`、`v3` 无标题回退、`v0+v4` 迁移目录去重、明文 `v4`、损坏 zstd 隔离及 `DSH_HOME` 环境变量。
+  - 重新冻结打包 `dialog-mover/dist/对话搬家` 并基于新生成的 `Analysis-00.toc` 完成 `v0.4.16` Windows 发布（沿用 `v0.4.15` 精简版 `auto-resume` 与 LZMA 压缩、`Core` 增量包）。
+
 ## 2026-12-12：Windows 0.4.15 发布（安装包大幅瘦身、Core 增量更新与无白边弹窗）
 
 面向 Windows 端发布 `0.4.15`，解决安装包过大（234 MB）、每次小更新需整包重下以及深色模式下重置提醒弹窗顶栏/外框泛白的问题：

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import uuid
 from io import BytesIO
@@ -13,6 +14,8 @@ import zstandard
 
 from .common import appdata, home
 
+_SESSION_LOG_RE = re.compile(r"^session(?:\.v([1-9]\d*))?\.jsonl(\.zstd)?$")
+
 
 def community_root() -> Path | None:
     """DSH Desktop（社区版）把会话放在 Electron 用户数据下的 harness。Mac 同样使用 Application Support/dsh-desktop/harness。"""
@@ -21,7 +24,12 @@ def community_root() -> Path | None:
 
 
 def official_root() -> Path | None:
-    """DeepSeek Harness（官方桌面端）默认使用 ~/.dsh，可用 DSH_HOME 改走别处，这里只认默认目录。"""
+    """DeepSeek Harness（官方桌面端）优先读取 DSH_HOME，未设置时默认使用 ~/.dsh。"""
+    raw = os.environ.get("DSH_HOME", "").strip()
+    if raw:
+        custom = Path(raw).expanduser()
+        if (custom / "sessions").is_dir():
+            return custom
     path = home() / ".dsh"
     return path if (path / "sessions").is_dir() else None
 
@@ -88,34 +96,72 @@ def _text(content) -> str:
     return "\n\n".join(chunks)
 
 
+def _parse_log_rank(filename: str) -> tuple[int, int] | None:
+    match = _SESSION_LOG_RE.match(filename)
+    if not match:
+        return None
+    version = int(match.group(1)) if match.group(1) else 0
+    compressed = 1 if match.group(2) else 0
+    return (version, compressed)
+
+
+def _iter_session_logs(root: Path) -> list[tuple[str, Path]]:
+    """Find the highest-generation canonical session log inside each session directory."""
+    direct = root / "sessions"
+    if not direct.is_dir():
+        return []
+    best_by_dir: dict[Path, tuple[tuple[int, int], Path]] = {}
+    for path in direct.rglob("session*.jsonl*"):
+        if not path.is_file():
+            continue
+        rank = _parse_log_rank(path.name)
+        if rank is None:
+            continue
+        parent = path.parent
+        previous = best_by_dir.get(parent)
+        if previous is None or rank > previous[0]:
+            best_by_dir[parent] = (rank, path)
+    return [(parent.name, pair[1]) for parent, pair in sorted(best_by_dir.items(), key=lambda entry: str(entry[0]))]
+
+
 def _read_events(path: Path) -> list[dict]:
     raw = path.read_bytes()
-    with zstandard.ZstdDecompressor().stream_reader(BytesIO(raw)) as reader:
-        text = reader.read().decode("utf-8")
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
+    if path.suffix.lower() == ".zstd":
+        with zstandard.ZstdDecompressor().stream_reader(BytesIO(raw)) as reader:
+            text = reader.read().decode("utf-8")
+    else:
+        text = raw.decode("utf-8")
+    events: list[dict] = []
+    lines = [line for line in text.splitlines() if line.strip()]
+    for index, line in enumerate(lines):
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError:
+            if index == len(lines) - 1 and events:
+                break
+            raise
+        if isinstance(parsed, dict):
+            events.append(parsed)
+    if not events:
+        raise ValueError("这条 DSH 会话日志为空。")
+    return events
 
 
 def _find(session_id: str, root: Path | None = None) -> Path | None:
     base = root or data_root()
     if base is None:
         return None
-    direct = base / "sessions"
-    if not direct.is_dir():
-        return None
-    for path in direct.rglob("session.jsonl.zstd"):
-        if path.parent.name == session_id:
+    for sid, path in _iter_session_logs(base):
+        if sid == session_id:
             return path
     return None
 
 
-def document(session_id: str, root: Path | None = None, product: str = "dsh") -> dict:
-    path = _find(session_id, root or _store(product))
-    if path is None:
-        name = "DeepSeek 官方桌面端" if product == "dsh_official" else "DSH 社区桌面端"
-        raise ValueError(f"没有找到这条{name}对话。")
+def _read_document(session_id: str, path: Path) -> dict:
     messages = []
     title = ""
     cwd = ""
+    first_user = ""
     for event in _read_events(path):
         kind = event.get("type")
         if kind == "session":
@@ -126,6 +172,8 @@ def document(session_id: str, root: Path | None = None, product: str = "dsh") ->
             data = event.get("data") or {}
             text = _text(data.get("content"))
             if text:
+                if not first_user:
+                    first_user = text.splitlines()[0].strip()[:60]
                 messages.append({"role": "user", "content": text})
         elif kind == "assistant/message":
             message = (event.get("data") or {}).get("message") or {}
@@ -134,7 +182,15 @@ def document(session_id: str, root: Path | None = None, product: str = "dsh") ->
                 messages.append({"role": "assistant", "content": text})
     if not messages:
         raise ValueError("这条 DSH 对话没有可读取的正文。")
-    return {"id": session_id, "title": title or "未命名对话", "cwd": cwd, "messages": messages}
+    return {"id": session_id, "title": title or first_user or "未命名对话", "cwd": cwd, "messages": messages}
+
+
+def document(session_id: str, root: Path | None = None, product: str = "dsh") -> dict:
+    path = _find(session_id, root or _store(product))
+    if path is None:
+        name = "DeepSeek 官方桌面端" if product == "dsh_official" else "DSH 社区桌面端"
+        raise ValueError(f"没有找到这条{name}对话。")
+    return _read_document(session_id, path)
 
 
 def groups(root: Path | None = None, product: str = "dsh") -> list[dict]:
@@ -145,17 +201,17 @@ def groups(root: Path | None = None, product: str = "dsh") -> list[dict]:
         return []
     grouped: dict[str, list[dict]] = {}
     order: list[str] = []
-    for path in sorted((base / "sessions").rglob("session.jsonl.zstd")):
+    for session_id, path in _iter_session_logs(base):
         try:
-            item = document(path.parent.name, base)
-        except ValueError:
+            item = _read_document(session_id, path)
+        except (ValueError, OSError, UnicodeDecodeError, zstandard.ZstdError):
             continue
         folder = item.get("cwd") or ""
         if folder not in grouped:
             grouped[folder] = []
             order.append(folder)
         grouped[folder].append(
-            make_session(path.parent.name, item["title"], folder=folder, source=product)
+            make_session(session_id, item["title"], folder=folder, source=product)
         )
     built = [
         make_group(folder_name(folder) if folder else "没有目录", "folder" if folder else "none", grouped[folder], path=folder)

@@ -225,6 +225,71 @@ class ZcodeDshTests(unittest.TestCase):
             with patch("core.sources.home", return_value=root):
                 self.assertEqual(sources.unsupported_found(), [])
 
+    def test_reads_v3_v4_plaintext_deduplicates_migrations_skips_corrupt_and_respects_dsh_home(self):
+        def make_v4_events(sid: str, cwd: str, user_text: str, assistant_text: str, title: str = "") -> bytes:
+            events = [
+                {"type": "session", "version": 4, "id": sid, "createdAt": 1790000000000, "isSeeded": False, "delegationDepth": 0, "cwd": cwd},
+                {"type": "user/message", "seq": 0, "time": 1790000001000, "data": {"id": "u1", "role": "user", "content": [{"type": "text", "text": user_text}], "source": {"kind": "user"}}},
+                {"type": "assistant/message", "seq": 1, "time": 1790000002000, "data": {"turn": 1, "step": 1, "message": {"id": "a1", "role": "assistant", "content": [{"type": "text", "text": assistant_text}], "source": {"kind": "model"}}}},
+            ]
+            if title:
+                events.append({"type": "session/title", "seq": 2, "time": 1790000003000, "data": {"title": title, "messageSeqs": [0], "source": {"kind": "fallback"}}})
+            return dsh.pack_frames(events)
+
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            dsh_home = root / "custom-dsh"
+            proj = dsh_home / "sessions" / "--D-demo--"
+
+            # 1. Pure v4 session (matches newly installed DeepSeek Harness on Windows)
+            s_v4 = proj / "session-v4-only"
+            s_v4.mkdir(parents=True)
+            (s_v4 / "session.v4.jsonl.zstd").write_bytes(make_v4_events("session-v4-only", r"D:\demo", "新版 v4 提问", "新版 v4 回答", "新版 v4 标题"))
+            (s_v4 / "session.v4.jsonl.zstd.tmp").write_bytes(b"ignore temp file")
+
+            # 2. v3 session without session/title -> falls back to first user line
+            s_v3 = proj / "session-v3-notitle"
+            s_v3.mkdir(parents=True)
+            (s_v3 / "session.v3.jsonl.zstd").write_bytes(make_v4_events("session-v3-notitle", r"D:\demo", "v3 首句标题回退\n第二行", "v3 回答"))
+
+            # 3. Migrated directory containing both legacy v0 and newer v4 -> deduplicated, reads v4
+            s_mig = proj / "session-migrated"
+            s_mig.mkdir(parents=True)
+            (s_mig / "session.jsonl.zstd").write_bytes(make_v4_events("session-migrated", r"D:\demo", "旧版提问", "旧版回答", "旧标题"))
+            (s_mig / "session.v4.jsonl.zstd").write_bytes(make_v4_events("session-migrated", r"D:\demo", "迁移后提问", "迁移后回答", "迁移后新标题"))
+
+            # 4. Plaintext v4 session.v4.jsonl
+            s_plain = proj / "session-v4-plain"
+            s_plain.mkdir(parents=True)
+            (s_plain / "session.v4.jsonl").write_text(
+                json.dumps({"type": "session", "version": 4, "id": "session-v4-plain", "cwd": r"D:\demo"}) + "\n"
+                + json.dumps({"type": "user/message", "data": {"content": [{"type": "text", "text": "明文提问"}]}}) + "\n"
+                + json.dumps({"type": "assistant/message", "data": {"message": {"content": [{"type": "text", "text": "明文回答"}]}}}) + "\n"
+                + json.dumps({"type": "session/title", "data": {"title": "明文对话"}}) + "\n",
+                encoding="utf-8",
+            )
+
+            # 5. Corrupt zstd file in another directory -> skipped without breaking valid sessions
+            s_bad = proj / "session-corrupt"
+            s_bad.mkdir(parents=True)
+            (s_bad / "session.v4.jsonl.zstd").write_bytes(b"not valid zstd bytes")
+
+            with patch.dict(os.environ, {"DSH_HOME": str(dsh_home)}), patch("core.dsh.home", return_value=root / "empty-home"):
+                self.assertEqual(dsh.official_root(), dsh_home)
+                listed = dsh.groups(product="dsh_official")
+                sessions = [s for g in listed for s in g["sessions"]]
+                by_id = {s["id"]: s for s in sessions}
+                self.assertEqual(set(by_id.keys()), {"session-v4-only", "session-v3-notitle", "session-migrated", "session-v4-plain"})
+                self.assertEqual(by_id["session-v4-only"]["title"], "新版 v4 标题")
+                self.assertEqual(by_id["session-v3-notitle"]["title"], "v3 首句标题回退")
+                self.assertEqual(by_id["session-migrated"]["title"], "迁移后新标题")
+                self.assertEqual(by_id["session-v4-plain"]["title"], "明文对话")
+
+                doc_mig = dsh.document("session-migrated", product="dsh_official")
+                self.assertEqual([m["content"] for m in doc_mig["messages"]], ["迁移后提问", "迁移后回答"])
+                doc_v4 = dsh.document("session-v4-only", product="dsh_official")
+                self.assertEqual([m["content"] for m in doc_v4["messages"]], ["新版 v4 提问", "新版 v4 回答"])
+
 
 if __name__ == "__main__":
     unittest.main()
