@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private bool allowClose;
     private readonly UpdateClient updates;
     private readonly bool suppressUpdates;
+    private readonly bool autoPrepareUpdates;
     private readonly string updateSettings;
     private readonly string? updateConfiguration;
     private readonly string? updateTool;
@@ -40,6 +41,11 @@ public partial class MainWindow : Window
     private readonly Func<DateTimeOffset> updateClock;
     private bool updateFailureShown;
     private CancellationTokenSource? downloading;
+    private CancellationTokenSource? backgroundPrepareCts;
+    private Task<string>? backgroundPrepareTask;
+    private string? backgroundPrepareVersion;
+    private UpdateProgressReport? latestBackgroundProgress;
+    private bool attachBannerToBackground;
     private UpdateRelease? availableUpdate;
     private string? preparedUpdate;
     private string? preparedVersion;
@@ -60,10 +66,11 @@ public partial class MainWindow : Window
 
     public MainWindow(string configuration, string? toolOverride, string? report = null, bool developmentTools = false) : this(configuration, toolOverride, report, developmentTools, new UpdateClient()) { }
 
-    internal MainWindow(string configuration, string? toolOverride, string? report, bool developmentTools, UpdateClient updateClient, Func<DateTimeOffset>? updateClock = null, bool allowSyntheticUpdates = false)
+    internal MainWindow(string configuration, string? toolOverride, string? report, bool developmentTools, UpdateClient updateClient, Func<DateTimeOffset>? updateClock = null, bool allowSyntheticUpdates = false, bool? autoPrepareUpdates = null)
     {
         updates = updateClient;
         suppressUpdates = App.IsDevelopmentPreview && !allowSyntheticUpdates;
+        this.autoPrepareUpdates = autoPrepareUpdates ?? !allowSyntheticUpdates;
         this.updateClock = updateClock ?? (() => DateTimeOffset.UtcNow);
         updateSettings = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(configuration))!, "updates");
         updateConfiguration = developmentTools ? configuration : null;
@@ -481,6 +488,7 @@ public partial class MainWindow : Window
         NetworkChange.NetworkAvailabilityChanged -= NetworkUpdateCheck;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= PowerUpdateCheck;
         downloading?.Cancel();
+        backgroundPrepareCts?.Cancel();
         updates.Dispose();
         host?.Use(null);
         foreach (var session in sessions.Values)
@@ -504,8 +512,12 @@ public partial class MainWindow : Window
         try
         {
             await Dispatcher.Yield(DispatcherPriority.Background);
-            while (autoResumePage?.IsBusy == true) await Task.Delay(100);
-            while (opening.Count > 0) await Task.Delay(100);
+            // 重启更新时并行停掉重置监控（事件信号唤醒约 25 ms），不和关闭子工具串行叠加耗时
+            Task? parallelMonitorStop = null;
+            if (resetNews is not null && (restartingForUpdate || !resetNews.Snapshot.Enabled))
+                parallelMonitorStop = ResetMonitorHost.StopAsync(resetNews.DataDirectory);
+            while (autoResumePage?.IsBusy == true) await Task.Delay(25);
+            while (opening.Count > 0) await Task.Delay(25);
             foreach (var entry in sessions.ToList().OrderByDescending(item => item.Key == selected?.Id))
             {
                 var session = entry.Value;
@@ -523,26 +535,25 @@ public partial class MainWindow : Window
                     if (restartingForUpdate)
                     {
                         restartingForUpdate = false;
-                        RestoreUpdateEntry("暂不更新", "请先完成工具里的任务，再点顶栏的「↑ 更新」。不会强制停止搬运。");
+                        RestoreUpdateEntry("暂不更新", "请先完成工具里的任务，再点顶栏的更新按钮。不会强制停止搬运。");
                     }
                     return;
                 }
                 ForgetSession(entry.Key, session);
             }
             if (restartingForUpdate && preparedUpdate is not null) await UpdateRunner.StartAsync(preparedUpdate);
-            if (resetNews is not null)
+            if (parallelMonitorStop is not null)
             {
-                if (restartingForUpdate || !resetNews.Snapshot.Enabled)
-                    await ResetMonitorHost.StopAsync(resetNews.DataDirectory);
-                else
+                await parallelMonitorStop;
+            }
+            else if (resetNews is not null)
+            {
+                try
                 {
-                    try
-                    {
-                        if (!suppressUpdates && !App.IsDevelopmentPreview) ResetMonitorHost.SyncAutostart(true);
-                        await ResetMonitorHost.EnsureStartedAsync(resetNews);
-                    }
-                    catch (Exception ex) { App.Log(ex); }
+                    if (!suppressUpdates && !App.IsDevelopmentPreview) ResetMonitorHost.SyncAutostart(true);
+                    await ResetMonitorHost.EnsureStartedAsync(resetNews);
                 }
+                catch (Exception ex) { App.Log(ex); }
             }
             allowClose = true;
             Close();
@@ -620,7 +631,11 @@ public partial class MainWindow : Window
         {
             availableUpdate = await updates.CheckAsync(lifetime.Token);
             updateSchedule.Succeeded(updateClock());
-            if (availableUpdate?.Version != preparedVersion) preparedUpdate = null;
+            if (availableUpdate?.Version != preparedVersion)
+            {
+                preparedUpdate = null;
+                preparedVersion = null;
+            }
             if (released || closing) return;
             CheckUpdateButton.ToolTip = "已自动检查 · " + DateTime.Now.ToString("HH:mm");
             if (updateFailureShown && UpdateTitle.Text == "暂时连不上更新服务") UpdateBanner.Visibility = Visibility.Collapsed;
@@ -629,13 +644,32 @@ public partial class MainWindow : Window
             {
                 if (UpdateTitle.Text.StartsWith("发现新版本", StringComparison.Ordinal)) UpdateBanner.Visibility = Visibility.Collapsed;
                 // 悄悄检查到「已经是最新」时不打扰；只有用户主动检查才回一句话
-                if (manual) ShowUpdateMessage("已是最新版本 · v" + UpdateClient.CurrentVersion, "以后发布新工具或新版本，顶栏会露出「↑ 更新」按钮。", "知道了");
+                if (manual) ShowUpdateMessage("已是最新版本 · v" + UpdateClient.CurrentVersion, "以后发布新工具或新版本，顶栏会自动静默准备并露出更新按钮。", "知道了");
             }
             else
             {
-                // 和 Magpie 一致：自动检查只在顶栏露出「↑ 更新」，不弹出底部横条，
-                // 避免同一个更新出现两个入口、让用户不知道点哪个。
-                if (manual) ShowUpdateMessage("发现新版本 v" + availableUpdate.Version, "点顶栏的「↑ 更新」自动下载并重新打开，原来的对话与设置保留。", "知道了");
+                if (preparedUpdate is null)
+                {
+                    var reused = UpdateRunner.TryReusePreparedJob(AppContext.BaseDirectory, availableUpdate.Version, updateConfiguration, updateTool);
+                    if (reused is not null)
+                    {
+                        preparedUpdate = reused;
+                        preparedVersion = availableUpdate.Version;
+                    }
+                    else if (autoPrepareUpdates)
+                    {
+                        StartBackgroundPrepare(availableUpdate);
+                    }
+                }
+                // 和大厂 Agent 一致：自动检查不弹出底部横条打扰，悄悄在后台准备好，顶栏切换成「↻ 重启更新」。
+                if (manual)
+                {
+                    var ready = preparedUpdate is not null && preparedVersion == availableUpdate.Version;
+                    ShowUpdateMessage(
+                        ready ? "新版本 v" + availableUpdate.Version + " 已就绪" : "发现新版本 v" + availableUpdate.Version,
+                        ready ? "点顶栏的「↻ 重启更新」立即重启生效，原来的对话与设置保留。" : "正在后台静默准备，点顶栏的更新按钮即可立即升级。",
+                        "知道了");
+                }
             }
             try
             {
@@ -665,11 +699,110 @@ public partial class MainWindow : Window
             {
                 CheckUpdateButton.IsEnabled = true;
                 UpdatePillButton.IsEnabled = true;
-                // 平时完全不占位，只有真的检测到新版本才露出胶囊；下载中让位给进度条
                 CheckUpdateButton.Visibility = Visibility.Collapsed;
-                if (availableUpdate is not null)
-                    UpdatePillButton.ToolTip = "v" + availableUpdate.Version + " 可用 · 点一下自动下载并重新打开";
-                UpdatePillButton.Visibility = availableUpdate is null || downloading is not null ? Visibility.Collapsed : Visibility.Visible;
+                RefreshUpdatePill();
+            }
+        }
+    }
+
+    internal Task? BackgroundPrepareTask => backgroundPrepareTask;
+
+    private void RefreshUpdatePill()
+    {
+        if (released) return;
+        if (availableUpdate is null || downloading is not null || attachBannerToBackground)
+        {
+            UpdatePillButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var ready = preparedUpdate is not null && preparedVersion == availableUpdate.Version;
+        if (ready)
+        {
+            UpdatePillText.Text = "↻ 重启更新";
+            UpdatePillButton.ToolTip = "v" + availableUpdate.Version + " 已准备就绪 · 点一下立即重启生效";
+        }
+        else
+        {
+            UpdatePillText.Text = "↑ 更新";
+            var preparing = backgroundPrepareTask is { IsCompleted: false } && backgroundPrepareVersion == availableUpdate.Version;
+            UpdatePillButton.ToolTip = preparing
+                ? "v" + availableUpdate.Version + " 正在后台准备 · 点一下查看进度"
+                : "v" + availableUpdate.Version + " 可用 · 点一下自动下载并重新打开";
+        }
+        UpdatePillButton.Visibility = Visibility.Visible;
+    }
+
+    private void ApplyProgressToBanner(string version, UpdateProgressReport report)
+    {
+        UpdateProgress.IsIndeterminate = report.IsIndeterminate;
+        if (!report.IsIndeterminate) UpdateProgress.Value = Math.Clamp(report.Percent, 0, 100);
+        if (report.TotalBytes > 0)
+        {
+            var speedText = RemoteZipDelta.FormatSpeed(report.DownloadedBytes, report.TotalBytes, report.BytesPerSecond);
+            UpdateTitle.Text = string.IsNullOrEmpty(speedText)
+                ? $"正在下载 v{version} · {Math.Floor(report.Percent)}%"
+                : $"正在下载 v{version} · {Math.Floor(report.Percent)}%（{speedText}）";
+        }
+        else if (!string.IsNullOrEmpty(report.Phase))
+        {
+            UpdateTitle.Text = report.Phase;
+        }
+        else
+        {
+            UpdateTitle.Text = $"正在准备 v{version} · {Math.Floor(report.Percent)}%";
+        }
+    }
+
+    private void StartBackgroundPrepare(UpdateRelease release)
+    {
+        if (released || closing || !autoPrepareUpdates) return;
+        if (preparedUpdate is not null && preparedVersion == release.Version) return;
+        if (backgroundPrepareTask is { IsCompleted: false } && backgroundPrepareVersion == release.Version) return;
+
+        backgroundPrepareCts?.Cancel();
+        backgroundPrepareCts?.Dispose();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        backgroundPrepareCts = cts;
+        backgroundPrepareVersion = release.Version;
+        latestBackgroundProgress = new UpdateProgressReport(0, "正在后台准备 v" + release.Version + "…");
+
+        var progress = new Progress<UpdateProgressReport>(report =>
+        {
+            if (released || cts.IsCancellationRequested || backgroundPrepareCts != cts) return;
+            latestBackgroundProgress = report;
+            if (attachBannerToBackground) ApplyProgressToBanner(release.Version, report);
+        });
+
+        var task = UpdateRunner.PrepareAsync(updates, release, progress, cts.Token, updateConfiguration, updateTool);
+        backgroundPrepareTask = task;
+        _ = ObserveBackgroundPrepareAsync(task, cts, release.Version);
+    }
+
+    private async Task ObserveBackgroundPrepareAsync(Task<string> task, CancellationTokenSource cts, string version)
+    {
+        try
+        {
+            var job = await task;
+            if (released || cts.IsCancellationRequested || backgroundPrepareCts != cts) return;
+            if (availableUpdate?.Version == version)
+            {
+                preparedUpdate = job;
+                preparedVersion = version;
+                RefreshUpdatePill();
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception exception)
+        {
+            if (!released) App.Log(exception);
+        }
+        finally
+        {
+            if (backgroundPrepareCts == cts && !attachBannerToBackground)
+            {
+                backgroundPrepareTask = null;
+                backgroundPrepareVersion = null;
+                if (!released) RefreshUpdatePill();
             }
         }
     }
@@ -690,12 +823,68 @@ public partial class MainWindow : Window
         UpdateBanner.Visibility = Visibility.Collapsed;
     }
 
-    // 顶栏胶囊点下来后直接走这里：没有中间的「要不要更新」确认页，只有一个进度条。
+    // 顶栏胶囊点下来后：若后台已静默准备好则 0 等待立即重启；若正在后台下载则无缝接管进度；否则立刻前台差量下载。
     internal async Task StartUpdateAsync()
     {
         var target = availableUpdate;
         if (target is null || downloading is not null || closing || released) return;
-        if (preparedUpdate is not null) { restartingForUpdate = true; Close(); return; }
+        if (preparedUpdate is not null && preparedVersion == target.Version)
+        {
+            restartingForUpdate = true;
+            Close();
+            return;
+        }
+
+        // 无缝接管正在进行的后台预下载，避免取消重下浪费流量与时间
+        if (backgroundPrepareTask is { IsCompleted: false } inFlight && backgroundPrepareCts is { } bgCts && backgroundPrepareVersion == target.Version)
+        {
+            attachBannerToBackground = true;
+            downloading = bgCts;
+            CheckUpdateButton.IsEnabled = false;
+            UpdatePillButton.IsEnabled = false;
+            UpdatePillButton.Visibility = Visibility.Collapsed;
+            UpdateDescription.Text = "差量下载完成后自动重启生效，原来的对话与设置保留。";
+            UpdateActionButton.Content = "取消";
+            UpdateActionButton.IsEnabled = true;
+            UpdateProgress.Visibility = Visibility.Visible;
+            ApplyProgressToBanner(target.Version, latestBackgroundProgress ?? new UpdateProgressReport(0, "正在准备 v" + target.Version + "…"));
+            UpdateBanner.Visibility = Visibility.Visible;
+            try
+            {
+                preparedUpdate = await inFlight;
+                preparedVersion = target.Version;
+                if (released || closing) return;
+                bgCts.Token.ThrowIfCancellationRequested();
+                UpdateActionButton.IsEnabled = false;
+                restartingForUpdate = true;
+                Close();
+                return;
+            }
+            catch (OperationCanceledException) { if (!released) RestoreUpdateEntry("已取消下载", "当前版本可以继续使用。随时点顶栏的更新按钮重新开始。"); return; }
+            catch (Exception exception)
+            {
+                App.Log(exception);
+                if (!released) RestoreUpdateEntry("更新没有开始", exception is InvalidDataException ? exception.Message + " 当前版本可以继续使用。" : "请检查网络、磁盘空间和文件权限后，再点一次顶栏的更新按钮。当前版本仍可使用。");
+                return;
+            }
+            finally
+            {
+                attachBannerToBackground = false;
+                downloading = null;
+                if (backgroundPrepareCts == bgCts)
+                {
+                    backgroundPrepareTask = null;
+                    backgroundPrepareVersion = null;
+                }
+                if (!released)
+                {
+                    CheckUpdateButton.IsEnabled = true;
+                    UpdatePillButton.IsEnabled = true;
+                    RefreshUpdatePill();
+                }
+            }
+        }
+
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         downloading = cancellation;
         CheckUpdateButton.IsEnabled = false;
@@ -712,12 +901,10 @@ public partial class MainWindow : Window
         UpdateBanner.Visibility = Visibility.Visible;
         try
         {
-            var progress = new Progress<double>(value =>
+            var progress = new Progress<UpdateProgressReport>(report =>
             {
                 if (released || cancellation.IsCancellationRequested || downloading != cancellation) return;
-                UpdateProgress.IsIndeterminate = value < 0;
-                if (value < 0) UpdateTitle.Text = "正在校验并准备更新…";
-                else { UpdateProgress.Value = value; UpdateTitle.Text = "正在下载 v" + target.Version + " · " + Math.Floor(value) + "%"; }
+                ApplyProgressToBanner(target.Version, report);
             });
             preparedUpdate = await UpdateRunner.PrepareAsync(updates, target, progress, cancellation.Token, updateConfiguration, updateTool);
             preparedVersion = target.Version;
@@ -741,7 +928,7 @@ public partial class MainWindow : Window
             {
                 CheckUpdateButton.IsEnabled = true;
                 UpdatePillButton.IsEnabled = true;
-                UpdatePillButton.Visibility = availableUpdate is null ? Visibility.Collapsed : Visibility.Visible;
+                RefreshUpdatePill();
             }
         }
     }
@@ -750,7 +937,7 @@ public partial class MainWindow : Window
     private void RestoreUpdateEntry(string title, string description)
     {
         ShowUpdateMessage(title, description, "知道了");
-        if (availableUpdate is not null) UpdatePillButton.Visibility = Visibility.Visible;
+        RefreshUpdatePill();
     }
 
     private void ReadUpdateReceipt()

@@ -18,6 +18,7 @@ internal static class ResetMonitorHost
     private sealed record Owner(int Pid, string Executable, string Token);
     private sealed record Stop(string Token, string Executable, string Reason);
     private static string Key(string directory) => "Local\\AI_FIRST_RESET_" + ToolRepository.ConfigurationKey(Path.Combine(directory, "monitor"));
+    private static string WakeKey(string directory) => "Local\\AI_FIRST_RESET_WAKE_" + ToolRepository.ConfigurationKey(Path.Combine(directory, "monitor"));
     private static string Program => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "AI一手工具工作台.exe"));
 
     internal static bool IsRunning(string directory)
@@ -57,10 +58,11 @@ internal static class ResetMonitorHost
             if (owner is null) return;
             var stopPath = Path.Combine(directory, "monitor-stop.json");
             File.WriteAllText(stopPath, JsonSerializer.Serialize(new Stop(owner.Token, owner.Executable, "exit"), Json));
-            for (var attempt = 0; attempt < 30; attempt++)
+            SignalWake(directory);
+            for (var attempt = 0; attempt < 120; attempt++)
             {
                 if (!IsRunning(directory)) return;
-                await Task.Delay(100);
+                await Task.Delay(25);
             }
             try
             {
@@ -107,6 +109,7 @@ internal static class ResetMonitorHost
         ResetNoticeWindow? notice = null;
         Task? refresh = null;
         using var loopCts = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        using var wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, WakeKey(service.DataDirectory));
         System.Windows.Forms.NotifyIcon? tray = null;
         System.Windows.Forms.ContextMenuStrip? menu = null;
         System.Drawing.Icon? customIcon = null;
@@ -175,7 +178,7 @@ internal static class ResetMonitorHost
                         notice.Show();
                     }
                 }
-                await Task.Delay(2000, loopCts.Token);
+                await WaitWakeOrDelayAsync(wakeEvent, 2000, loopCts.Token);
             }
             return 0;
         }
@@ -245,6 +248,46 @@ internal static class ResetMonitorHost
                 stop.Reason is "exit" or "update" or "uninstall";
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) { return false; }
+    }
+
+    private static void SignalWake(string directory)
+    {
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(WakeKey(directory), out var wake))
+            {
+                using (wake) wake.Set();
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or ObjectDisposedException) { App.Log(ex); }
+    }
+
+    private static Task WaitWakeOrDelayAsync(EventWaitHandle wakeEvent, int timeoutMs, CancellationToken cancellation)
+    {
+        if (cancellation.IsCancellationRequested) return Task.FromCanceled(cancellation);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        RegisteredWaitHandle? reg = null;
+        CancellationTokenRegistration ctr = default;
+        reg = ThreadPool.RegisterWaitForSingleObject(
+            wakeEvent,
+            (_, _) =>
+            {
+                ctr.Dispose();
+                tcs.TrySetResult(true);
+            },
+            null,
+            timeoutMs,
+            executeOnlyOnce: true);
+        ctr = cancellation.Register(() =>
+        {
+            reg?.Unregister(null);
+            tcs.TrySetCanceled(cancellation);
+        });
+        return tcs.Task.ContinueWith(
+            t => { reg?.Unregister(null); ctr.Dispose(); if (t.IsCanceled) throw new TaskCanceledException(t); },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private static void WriteOwner(string path, Owner value)

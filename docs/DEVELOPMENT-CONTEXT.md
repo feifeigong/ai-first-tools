@@ -1,5 +1,18 @@
 # 完整开发背景、产品决策与架构
 
+## 2026-12-25：Windows 0.4.17 发布（大厂级静默预下载、通用 ZIP Range 差量更新与 1 秒无感重启）
+
+面向 Windows 端发布 `0.4.17`，彻底消除软件内更新需点击等待下载、子工具一改动就回退重下 82 MB 固实安装包以及反复全盘校验/复制/弹进度窗（“刷刷刷”耗时数十秒）的体验瓶颈：
+
+- **通用文件级 ZIP HTTP Range 差量下载（`RemoteZipDelta.cs`、`UpdateClient.cs`、`scripts/package.ps1`）**：
+  - 打包额外发布约 120 KB 的 `AI-First-Tools-Manifest-<v>.json` 并纳入 GitHub Release `digest` 与 `SHA256SUMS.txt` 双重校验（完全兼容旧版客户端）。
+  - 更新时优先拉取清单并与本机对比，仅通过最多 6 路并发 HTTP `Range` 从 `Portable.zip` 精确拉取变动及本地损坏文件（主程序改动约 `0.5–1 MB`，子工具改动约 `2–6 MB`），流式解压并逐文件校验 SHA-256；彻底绕开 `Setup.exe` 解压 231 MB 固实 LZMA。若网络不支持 `Range` 自动回退 `Core.zip` 或 4 路并发全量包。
+- **大厂级后台静默预准备（`MainWindow.xaml/.cs`、`UpdateRunner.cs`）**：
+  - 后台检测到新版本后自动静默完成差量下载、校验与暂存，不弹底部横条打扰；就绪后顶栏胶囊切换为 **「↻ 重启更新」**（跨重启复用已准备任务缓存）。用户点击即刻重启，零下载等待；若在后台准备中途点击则无缝接管实时速度与百分比，不再重下，也不再卡在模糊跑马灯。
+- **重启热路径百倍削峰（`UpdateRunner.cs`、`UpdatePackage.cs`、`ResetMonitorHost.cs`、`NativeMethods.cs`、`ToolSession.cs`）**：
+  - `PrepareRunner` 对未改动 `.NET` 运行库采用 NTFS 硬链接（`CreateHardLinkW`），消除 70 MB 复制与 Defender 扫描；`Apply(coreOverlay: true)` 免重复全盘重哈希 231 MB 未改动文件；`WaitForFilesAsync` 仅对实际变更文件按 25 ms 轮询锁状态。
+  - `RunAsync` 仅在 `tools/auto-resume/` 实际变动且进程运行时才触发 PowerShell 停启，省去 4–6 秒无谓进程冷启；`ResetMonitorHost` 新增命名 `EventWaitHandle` 实现关闭时 25 ms 瞬时唤醒退出并与子工具关闭并行；`UpdateProgressWindow` 延迟 1.2 秒显示，常规 0.3 秒完成的差量切换全程无弹窗闪烁，实现重启秒开。
+
 ## 2026-12-25：Windows 0.4.16 发布（修复 DeepSeek 官方/社区版 v3/v4 会话读取为 0 的问题）
 
 面向 Windows 端发布 `0.4.16`，解决新装 DeepSeek Harness（官方桌面端）在对话搬家侧栏读取数量为 `0`（以及老用户漏读新版会话）的问题：

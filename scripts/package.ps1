@@ -112,6 +112,8 @@ try {
     }
 }
 finally { $coreArchive.Dispose() }
-$hashes = foreach ($file in @($setup, $zip, $coreZip)) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($file) }
+$manifestAsset = Join-Path $output "AI-First-Tools-Manifest-$Version.json"
+Copy-Item -LiteralPath (Join-Path $package 'update-manifest.json') -Destination $manifestAsset -Force
+$hashes = foreach ($file in @($setup, $zip, $coreZip, $manifestAsset)) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($file) }
 [IO.File]::WriteAllLines((Join-Path $output 'SHA256SUMS.txt'), $hashes, [Text.UTF8Encoding]::new($false))
 Write-Output "Release artifacts: $output"

@@ -22,24 +22,51 @@ internal static class UpdatePackage
     internal const string ManifestName = "update-manifest.json";
     internal static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, WriteIndented = true };
 
-    internal static string Resolve(string root, string relative)
+    internal static string Resolve(string root, string relative) => Resolve(root, relative, null);
+
+    internal static string Resolve(string root, string relative, ConcurrentDictionary<string, bool>? verifiedDirs)
     {
         if (string.IsNullOrEmpty(relative) || relative.Contains('\\') || relative.Split('/').Any(part => part.Length == 0 || part is "." or ".." || part.EndsWith('.') || part.EndsWith(' ') || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || Regex.IsMatch(part, @"^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(\.|$)", RegexOptions.IgnoreCase))) throw new InvalidDataException("更新包含不安全的文件名。");
         var absoluteRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var target = Path.GetFullPath(Path.Combine(absoluteRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
         if (!target.StartsWith(absoluteRoot, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新文件超出程序目录。");
-        EnsureNoLinks(target);
+        EnsureNoLinks(target, verifiedDirs);
         return target;
     }
 
-    internal static void EnsureNoLinks(string path)
+    internal static void EnsureNoLinks(string path) => EnsureNoLinks(path, null);
+
+    internal static void EnsureNoLinks(string path, ConcurrentDictionary<string, bool>? verifiedDirs)
     {
-        var current = Path.GetFullPath(path);
-        if (current.StartsWith(@"\\", StringComparison.Ordinal)) throw new InvalidDataException("请把工具箱放在本机磁盘后更新。");
+        var full = Path.GetFullPath(path);
+        if (full.StartsWith(@"\\", StringComparison.Ordinal)) throw new InvalidDataException("请把工具箱放在本机磁盘后更新。");
+        var isLeaf = true;
+        var current = full;
         while (!string.IsNullOrEmpty(current))
         {
-            if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("更新目录包含链接，为保护文件已停止更新。");
+            if (!isLeaf && verifiedDirs is not null && verifiedDirs.ContainsKey(current)) break;
+            if (TryGetAttributes(current, out var attrs))
+            {
+                if ((attrs & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("更新目录包含链接，为保护文件已停止更新。");
+                if (!isLeaf && verifiedDirs is not null && (attrs & FileAttributes.Directory) != 0)
+                    verifiedDirs.TryAdd(current, true);
+            }
+            isLeaf = false;
             current = Path.GetDirectoryName(current);
+        }
+    }
+
+    private static bool TryGetAttributes(string path, out FileAttributes attributes)
+    {
+        try
+        {
+            attributes = File.GetAttributes(path);
+            return true;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            attributes = default;
+            return false;
         }
     }
 
@@ -57,19 +84,20 @@ internal static class UpdatePackage
         UpdateClient.ParseVersion(manifest.Version);
         if (expected is not null && manifest.Version != expected || manifest.Files is null || manifest.Files.Count is < 1 or > 30000) throw new InvalidDataException("更新版本或程序清单不匹配。");
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var verifiedDirs = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         long total = 0;
         foreach (var file in manifest.Files)
         {
-            Resolve(root, file.Path);
+            Resolve(root, file.Path, verifiedDirs);
             if (!paths.Add(file.Path) || file.Path.Equals(ManifestName, StringComparison.OrdinalIgnoreCase) || file.Size < 0 || file.Size > 1024L * 1024 * 1024 || !Regex.IsMatch(file.Sha256 ?? "", "^[a-fA-F0-9]{64}$")) throw new InvalidDataException("程序清单包含无效或重复文件。");
             total += file.Size;
         }
         if (total > 4L * 1024 * 1024 * 1024 || !paths.Contains(AppExecutable)) throw new InvalidDataException("程序包不完整或过大。");
     }
 
-    internal static void Verify(string path, long size, string digest)
+    internal static void Verify(string path, long size, string digest, ConcurrentDictionary<string, bool>? verifiedDirs = null)
     {
-        EnsureNoLinks(path);
+        EnsureNoLinks(path, verifiedDirs);
         if (new FileInfo(path).Length != size) throw new InvalidDataException("更新文件大小不匹配。");
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, FileOptions.SequentialScan);
         if (!string.Equals(Convert.ToHexString(SHA256.HashData(stream)), digest, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新文件校验未通过。");
@@ -103,11 +131,11 @@ internal static class UpdatePackage
         var manifest = Read(destination, version);
         var files = manifest.Files.Select(file => file.Path).Append(ManifestName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (!files.SetEquals(zip.Entries.Where(entry => !entry.FullName.EndsWith('/')).Select(entry => entry.FullName[prefix.Length..]))) throw new InvalidDataException("更新包与程序清单不一致。");
-        foreach (var file in manifest.Files)
+        var verifyParallelism = Math.Clamp(Environment.ProcessorCount, 4, 8);
+        Parallel.ForEach(manifest.Files, new ParallelOptions { MaxDegreeOfParallelism = verifyParallelism, CancellationToken = cancellation }, file =>
         {
-            cancellation.ThrowIfCancellationRequested();
             Verify(Resolve(destination, file.Path), file.Size, file.Sha256);
-        }
+        });
         return manifest;
     }
 
@@ -143,22 +171,47 @@ internal static class UpdatePackage
         var manifestByPath = manifest.Files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
         if (!extractedFiles.Contains(AppExecutable) || extractedFiles.Any(path => !manifestByPath.ContainsKey(path)))
             throw new InvalidDataException("增量更新包与程序清单不一致。");
+        var verifiedDirs = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         foreach (var relative in extractedFiles)
         {
             cancellation.ThrowIfCancellationRequested();
             var file = manifestByPath[relative];
-            Verify(Resolve(destination, relative), file.Size, file.Sha256);
+            Verify(Resolve(destination, relative, verifiedDirs), file.Size, file.Sha256, verifiedDirs);
         }
+        // Fast pre-check against local manifest + file sizes (~5 ms) before hashing unchanged files.
+        Dictionary<string, PackageFile>? existingByPath = null;
+        try { existingByPath = Read(target).Files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase); }
+        catch (Exception exception) when (exception is InvalidDataException or IOException or JsonException) { }
+        var toVerify = new List<(PackageFile File, string Current)>();
         foreach (var file in manifest.Files)
         {
             cancellation.ThrowIfCancellationRequested();
             if (extractedFiles.Contains(file.Path)) continue;
-            var current = Resolve(target, file.Path);
-            if (!File.Exists(current)) return null;
-            try { Verify(current, file.Size, file.Sha256); }
-            catch (Exception exception) when (exception is InvalidDataException or IOException) { return null; }
+            if (existingByPath is not null &&
+                (!existingByPath.TryGetValue(file.Path, out var oldFile) || oldFile.Size != file.Size || !string.Equals(oldFile.Sha256, file.Sha256, StringComparison.OrdinalIgnoreCase)))
+                return null;
+            var current = Resolve(target, file.Path, verifiedDirs);
+            if (!File.Exists(current) || new FileInfo(current).Length != file.Size) return null;
+            toVerify.Add((file, current));
         }
-        return manifest;
+        var mismatch = 0;
+        using var verifyCts = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        try
+        {
+            Parallel.ForEach(toVerify, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 4, 8), CancellationToken = verifyCts.Token }, item =>
+            {
+                try { Verify(item.Current, item.File.Size, item.File.Sha256, verifiedDirs); }
+                catch (Exception exception) when (exception is InvalidDataException or IOException)
+                {
+                    if (Interlocked.Exchange(ref mismatch, 1) == 0) verifyCts.Cancel();
+                }
+            });
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested && Volatile.Read(ref mismatch) == 1)
+        {
+            return null;
+        }
+        return Volatile.Read(ref mismatch) == 1 ? null : manifest;
     }
 
     internal static List<string> Apply(string target, string staged, string backup, Action<int>? checkpoint = null, Action<string>? phase = null, bool installed = false, bool coreOverlay = false)
@@ -166,32 +219,45 @@ internal static class UpdatePackage
         var previous = Read(target);
         var next = Read(staged);
         if (UpdateClient.ParseVersion(next.Version) <= UpdateClient.ParseVersion(previous.Version)) throw new InvalidDataException("不能降级或重复更新。");
+        var previousByPath = previous.Files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
         var oldPaths = previous.Files.Select(file => file.Path).Append(ManifestName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (installed && !coreOverlay) oldPaths.Add("Uninstall.exe");
         var unchanged = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var adopted = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var verifiedDirs = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var errors = new ConcurrentQueue<Exception>();
-        Parallel.ForEach(next.Files, new ParallelOptions { MaxDegreeOfParallelism = 4 }, file =>
+        Parallel.ForEach(next.Files, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 4, 8) }, file =>
         {
             try
             {
-                var stagedPath = Resolve(staged, file.Path);
+                var stagedPath = Resolve(staged, file.Path, verifiedDirs);
                 if (coreOverlay && !File.Exists(stagedPath))
                 {
-                    var currentUnchanged = Resolve(target, file.Path);
+                    var currentUnchanged = Resolve(target, file.Path, verifiedDirs);
                     if (!File.Exists(currentUnchanged)) throw new InvalidDataException("增量更新缺少未改动文件，请重新检查更新。");
-                    Verify(currentUnchanged, file.Size, file.Sha256);
+                    // In delta/core overlay mode, unchanged files were already SHA-256 verified during
+                    // background staging. Fast-path verifies manifest match + exact byte size (~15 ms
+                    // total) instead of re-hashing 230 MB on the restart hot path.
+                    if (previousByPath.TryGetValue(file.Path, out var prev) &&
+                        prev.Size == file.Size &&
+                        string.Equals(prev.Sha256, file.Sha256, StringComparison.OrdinalIgnoreCase) &&
+                        new FileInfo(currentUnchanged).Length == file.Size)
+                    {
+                        unchanged.TryAdd(file.Path, true);
+                        return;
+                    }
+                    Verify(currentUnchanged, file.Size, file.Sha256, verifiedDirs);
                     unchanged.TryAdd(file.Path, true);
                     return;
                 }
-                Verify(stagedPath, file.Size, file.Sha256);
+                Verify(stagedPath, file.Size, file.Sha256, verifiedDirs);
                 // Compare actual bytes, not just two manifests: repair locally
                 // damaged files and retain rollback for every file we do replace.
-                var current = Resolve(target, file.Path);
+                var current = Resolve(target, file.Path, verifiedDirs);
                 if (!File.Exists(current)) return;
                 if (!oldPaths.Contains(file.Path))
                 {
-                    try { Verify(current, file.Size, file.Sha256); unchanged.TryAdd(file.Path, true); }
+                    try { Verify(current, file.Size, file.Sha256, verifiedDirs); unchanged.TryAdd(file.Path, true); }
                     catch (InvalidDataException)
                     {
                         // 上一版清单漏记的程序文件（许可证、工具运行库）和新版重名时可以替换并备份。
@@ -201,7 +267,7 @@ internal static class UpdatePackage
                     }
                     return;
                 }
-                try { Verify(current, file.Size, file.Sha256); unchanged.TryAdd(file.Path, true); }
+                try { Verify(current, file.Size, file.Sha256, verifiedDirs); unchanged.TryAdd(file.Path, true); }
                 catch (InvalidDataException) { }
             }
             catch (Exception error) { errors.Enqueue(error); }

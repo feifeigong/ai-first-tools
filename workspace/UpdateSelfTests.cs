@@ -527,6 +527,220 @@ internal static class UpdateSelfTests
             File.WriteAllBytes(Path.Combine(targetDir, "tools", "auto-resume", "helper.dll"), Encoding.UTF8.GetBytes("different-version-binary"));
             require(UpdatePackage.ExtractCore(coreZip, mismatchStage, targetDir, ver, CancellationToken.None) is null);
         });
+        check("Universal ZIP-Range delta fetches only changed and self-healed files, rejects tampered entries, and falls back when Range is unavailable", () =>
+        {
+            var ver = "0.4.17";
+            var relNode = JsonSerializer.SerializeToNode(Release(ver))!;
+            var manifestName = "AI-First-Tools-Manifest-" + ver + ".json";
+            relNode["assets"]!.AsArray().Add(JsonSerializer.SerializeToNode(new
+            {
+                name = manifestName,
+                state = "uploaded",
+                browser_download_url = UpdateClient.Repository + "/releases/download/v" + ver + "/" + manifestName,
+                size = 88,
+                digest = "sha256:" + digest
+            }));
+            var selected = UpdateClient.SelectRelease("[" + relNode.ToJsonString() + "]", "0.4.16");
+            require(selected is not null && selected.Manifest?.Name == manifestName && selected.Manifest.Size == 88);
+
+            var work = Area("range-delta");
+            var targetDir = Path.Combine(work, "target");
+            var jobDir = Path.Combine(work, "job");
+            var stagedDir = Path.Combine(jobDir, "staged");
+            var backupDir = Path.Combine(work, "backup");
+            Directory.CreateDirectory(Path.Combine(targetDir, "tools", "dialog-mover-v0.4"));
+            Directory.CreateDirectory(jobDir);
+
+            // Build a ~512 KB incompressible unchanged binary so full ZIP >> changed delta bytes.
+            var rng = new Random(42);
+            var bigUnchanged = new byte[512 * 1024];
+            rng.NextBytes(bigUnchanged);
+            var oldExe = Encoding.UTF8.GetBytes("exe-v0416");
+            var newExe = Encoding.UTF8.GetBytes("exe-v0417-fast");
+            var newTool = Encoding.UTF8.GetBytes("fixed-dsh-tool-payload");
+            var damagedOriginal = Encoding.UTF8.GetBytes("healthy-runtime-file");
+            File.WriteAllBytes(Path.Combine(targetDir, UpdatePackage.AppExecutable), oldExe);
+            File.WriteAllBytes(Path.Combine(targetDir, "tools", "dialog-mover-v0.4", "unchanged.bin"), bigUnchanged);
+            File.WriteAllBytes(Path.Combine(targetDir, "tools", "dialog-mover-v0.4", "healed.dll"), Encoding.UTF8.GetBytes("corrupted-locally"));
+            File.WriteAllText(Path.Combine(targetDir, "user-note.txt"), "keep-me");
+            var prevManifest = new PackageManifest("0.4.16", new List<PackageFile>
+            {
+                new(UpdatePackage.AppExecutable, oldExe.Length, Hash(oldExe)),
+                new("tools/dialog-mover-v0.4/unchanged.bin", bigUnchanged.Length, Hash(bigUnchanged)),
+                new("tools/dialog-mover-v0.4/healed.dll", damagedOriginal.Length, Hash(damagedOriginal)),
+            });
+            File.WriteAllText(Path.Combine(targetDir, UpdatePackage.ManifestName), JsonSerializer.Serialize(prevManifest, UpdatePackage.Json));
+
+            var nextManifest = new PackageManifest(ver, new List<PackageFile>
+            {
+                new(UpdatePackage.AppExecutable, newExe.Length, Hash(newExe)),
+                new("tools/dialog-mover-v0.4/unchanged.bin", bigUnchanged.Length, Hash(bigUnchanged)),
+                new("tools/dialog-mover-v0.4/healed.dll", damagedOriginal.Length, Hash(damagedOriginal)),
+                new("tools/dialog-mover-v0.4/new-tool.bin", newTool.Length, Hash(newTool)),
+            });
+            var manifestBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(nextManifest, UpdatePackage.Json));
+
+            var portablePath = Path.Combine(work, "portable.zip");
+            using (var zip = ZipFile.Open(portablePath, ZipArchiveMode.Create))
+            {
+                void Add(string relPath, byte[] bytes)
+                {
+                    var e = zip.CreateEntry("AI-First-Tools/" + relPath, CompressionLevel.Optimal);
+                    using var s = e.Open();
+                    s.Write(bytes, 0, bytes.Length);
+                }
+                Add(UpdatePackage.AppExecutable, newExe);
+                Add("tools/dialog-mover-v0.4/unchanged.bin", bigUnchanged);
+                Add("tools/dialog-mover-v0.4/healed.dll", damagedOriginal);
+                Add("tools/dialog-mover-v0.4/new-tool.bin", newTool);
+                Add(UpdatePackage.ManifestName, manifestBytes);
+            }
+            var portableBytes = File.ReadAllBytes(portablePath);
+            var portableFileName = "AI-First-Tools-Portable-" + ver + "-win-x64.zip";
+            var setupFileName = "AI-First-Tools-Setup-" + ver + ".exe";
+            var sumsBytes = Encoding.UTF8.GetBytes(
+                Hash(portableBytes) + "  " + portableFileName + "\n" +
+                Hash(manifestBytes) + "  " + manifestName + "\n" +
+                digest + "  " + setupFileName + "\n");
+            UpdateAsset MakeAsset(string name, byte[] bytes) => new(name, UpdateClient.Repository + "/releases/download/v" + ver + "/" + name, bytes.Length, Hash(bytes));
+            var release = new UpdateRelease(
+                ver,
+                new UpdateAsset(setupFileName, UpdateClient.Repository + "/releases/download/v" + ver + "/" + setupFileName, 7, digest),
+                MakeAsset(portableFileName, portableBytes),
+                MakeAsset("SHA256SUMS.txt", sumsBytes),
+                null,
+                MakeAsset(manifestName, manifestBytes));
+
+            long rangeBytesServed = 0;
+            bool allowRange = true;
+            using var rangeClient = new UpdateClient(new RangeFakeHttp(request =>
+            {
+                var uri = request.RequestUri!.AbsoluteUri;
+                if (uri.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(sumsBytes) };
+                if (uri.EndsWith(manifestName, StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(manifestBytes) };
+                if (uri.EndsWith(portableFileName, StringComparison.Ordinal))
+                {
+                    var range = request.Headers.Range?.Ranges.FirstOrDefault();
+                    if (allowRange && range is { From: long from, To: long to })
+                    {
+                        var len = (int)(to - from + 1);
+                        var slice = new byte[len];
+                        Buffer.BlockCopy(portableBytes, (int)from, slice, 0, len);
+                        Interlocked.Add(ref rangeBytesServed, len);
+                        var content = new ByteArrayContent(slice);
+                        content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(from, to, portableBytes.Length);
+                        return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+                    }
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(portableBytes) };
+                }
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }));
+
+            var delta = Task.Run(() => RemoteZipDelta.TryPrepareAsync(rangeClient, release, targetDir, prevManifest, jobDir, stagedDir, null, CancellationToken.None)).GetAwaiter().GetResult();
+            require(delta is not null && delta.Manifest.Version == ver);
+            var deltaOk = delta!;
+            require(deltaOk.ChangedPaths.Contains(UpdatePackage.AppExecutable) && deltaOk.ChangedPaths.Contains("tools/dialog-mover-v0.4/new-tool.bin") && deltaOk.ChangedPaths.Contains("tools/dialog-mover-v0.4/healed.dll"));
+            require(!deltaOk.ChangedPaths.Contains("tools/dialog-mover-v0.4/unchanged.bin"));
+            require(deltaOk.DownloadedBytes < 16 * 1024 && rangeBytesServed < portableBytes.Length / 2);
+
+            var unchangedPath = Path.Combine(targetDir, "tools", "dialog-mover-v0.4", "unchanged.bin");
+            File.SetLastWriteTimeUtc(unchangedPath, new DateTime(2020, 1, 1));
+            var written = UpdatePackage.Apply(targetDir, stagedDir, backupDir, installed: true, coreOverlay: true);
+            require(File.ReadAllBytes(Path.Combine(targetDir, UpdatePackage.AppExecutable)).SequenceEqual(newExe));
+            require(File.ReadAllBytes(Path.Combine(targetDir, "tools", "dialog-mover-v0.4", "new-tool.bin")).SequenceEqual(newTool));
+            require(File.ReadAllBytes(Path.Combine(targetDir, "tools", "dialog-mover-v0.4", "healed.dll")).SequenceEqual(damagedOriginal));
+            require(File.GetLastWriteTimeUtc(unchangedPath) == new DateTime(2020, 1, 1));
+            require(File.ReadAllText(Path.Combine(targetDir, "user-note.txt")) == "keep-me");
+            require(!written.Contains("tools/dialog-mover-v0.4/unchanged.bin"));
+
+            // Server without Range support -> returns null cleanly so UpdateRunner falls back.
+            allowRange = false;
+            var fallbackJob = Path.Combine(work, "job-fallback");
+            Directory.CreateDirectory(fallbackJob);
+            var noRange = Task.Run(() => RemoteZipDelta.TryPrepareAsync(rangeClient, release, targetDir, prevManifest, fallbackJob, Path.Combine(fallbackJob, "staged"), null, CancellationToken.None)).GetAwaiter().GetResult();
+            require(noRange is null);
+
+            // Tampered ZIP bytes for a changed entry -> SHA-256 verification rejects cleanly.
+            allowRange = true;
+            var tamperedPortable = Path.Combine(work, "portable-tampered.zip");
+            using (var zip = ZipFile.Open(tamperedPortable, ZipArchiveMode.Create))
+            {
+                void AddT(string relPath, byte[] bytes)
+                {
+                    var e = zip.CreateEntry("AI-First-Tools/" + relPath, CompressionLevel.Optimal);
+                    using var s = e.Open();
+                    s.Write(bytes, 0, bytes.Length);
+                }
+                AddT(UpdatePackage.AppExecutable, Encoding.UTF8.GetBytes("TAMPERED-EVIL!"));
+                AddT("tools/dialog-mover-v0.4/unchanged.bin", bigUnchanged);
+                AddT("tools/dialog-mover-v0.4/healed.dll", damagedOriginal);
+                AddT("tools/dialog-mover-v0.4/new-tool.bin", newTool);
+                AddT(UpdatePackage.ManifestName, manifestBytes);
+            }
+            var tamperedBytes = File.ReadAllBytes(tamperedPortable);
+            var tamperedSums = Encoding.UTF8.GetBytes(
+                Hash(tamperedBytes) + "  " + portableFileName + "\n" +
+                Hash(manifestBytes) + "  " + manifestName + "\n" +
+                digest + "  " + setupFileName + "\n");
+            var tamperedRelease = new UpdateRelease(
+                ver,
+                release.Installer,
+                MakeAsset(portableFileName, tamperedBytes),
+                MakeAsset("SHA256SUMS.txt", tamperedSums),
+                null,
+                MakeAsset(manifestName, manifestBytes));
+            using var tamperedClient = new UpdateClient(new RangeFakeHttp(request =>
+            {
+                var uri = request.RequestUri!.AbsoluteUri;
+                if (uri.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(tamperedSums) };
+                if (uri.EndsWith(manifestName, StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(manifestBytes) };
+                if (uri.EndsWith(portableFileName, StringComparison.Ordinal) && request.Headers.Range?.Ranges.FirstOrDefault() is { From: long from, To: long to })
+                {
+                    var len = (int)(to - from + 1);
+                    var slice = new byte[len];
+                    Buffer.BlockCopy(tamperedBytes, (int)from, slice, 0, len);
+                    var content = new ByteArrayContent(slice);
+                    content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(from, to, tamperedBytes.Length);
+                    return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+                }
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }));
+            var tamperedJob = Path.Combine(work, "job-tampered");
+            Directory.CreateDirectory(tamperedJob);
+            Reject(() => Task.Run(() => RemoteZipDelta.TryPrepareAsync(tamperedClient, tamperedRelease, targetDir, prevManifest, tamperedJob, Path.Combine(tamperedJob, "staged"), null, CancellationToken.None)).GetAwaiter().GetResult());
+        });
+        check("Updater runner hard-links unchanged runtime DLLs, copies mutated files, and deleting runner preserves target", () =>
+        {
+            var work = Area("runner-hardlink");
+            var targetDir = Path.Combine(work, "target");
+            var runnerDir = Path.Combine(work, "runner");
+            var manifest = Fixture(targetDir, "0.4.16", ("System.Runtime.dll", "unchanged-runtime-bytes"), ("AI一手工具工作台.dll", "mutated-app-bytes"));
+            var mutated = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { UpdatePackage.AppExecutable, "AI一手工具工作台.dll" };
+            UpdateRunner.PrepareRunner(targetDir, runnerDir, manifest, mutated, verifySource: false, allowHardLinks: true, CancellationToken.None);
+            var runnerDll = Path.Combine(runnerDir, "System.Runtime.dll");
+            var runnerApp = Path.Combine(runnerDir, "AI一手工具工作台.dll");
+            require(File.Exists(runnerDll) && File.ReadAllText(runnerDll) == "unchanged-runtime-bytes");
+            require(File.Exists(runnerApp) && File.ReadAllText(runnerApp) == "mutated-app-bytes");
+            UpdatePackage.EnsureNoLinks(runnerDll);
+            Directory.Delete(runnerDir, true);
+            require(File.ReadAllText(Path.Combine(targetDir, "System.Runtime.dll")) == "unchanged-runtime-bytes");
+            require(File.ReadAllText(Path.Combine(targetDir, "AI一手工具工作台.dll")) == "mutated-app-bytes");
+        });
+    }
+
+    private sealed class RangeFakeHttp : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, HttpResponseMessage> respond;
+        internal RangeFakeHttp(Func<HttpRequestMessage, HttpResponseMessage> response) => respond = response;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(respond(request));
+        }
     }
 
     private sealed class FakeHttp : HttpMessageHandler

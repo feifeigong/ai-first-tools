@@ -225,10 +225,10 @@ internal sealed class ToolSession : IDisposable
         try
         {
             RequestClose();
-            for (var attempt = 0; attempt < 80; attempt++)
+            for (var attempt = 0; attempt < 320; attempt++)
             {
                 if (disposed || Process.HasExited || Window != IntPtr.Zero && !NativeMethods.IsWindow(Window)) return true;
-                await Task.Delay(100);
+                await Task.Delay(25);
             }
             return false;
         }
