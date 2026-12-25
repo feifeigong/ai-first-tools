@@ -1,6 +1,6 @@
 # AI一手工具箱
 
-**Windows 0.4.17 已发布：** 彻底重构软件内自动更新为大厂级「后台静默预准备 + 通用文件级 ZIP HTTP Range 差量下载 + 1 秒无感重启秒开」体系（主程序/子工具变更均仅拉取变动文件，NTFS 硬链接免复制运行库、跳过重复全盘哈希、1.2 秒内完成不闪弹窗）；同步包含 0.4.16 DeepSeek 官方/社区版 `v3/v4` 会话兼容、82 MB 瘦身安装包、无白边重置弹窗与 Tibo 重置预告倒计时提示；Mac 预览版仍为 `0.4.5-macos-preview.33`。Windows 上搬完 DeepSeek 对话后正在打开的窗口会重新打开并显示新记录；Mac 预览版尚未包含本轮 Windows 新增的「插件互通」与双路监控。
+**Windows `0.4.17` 与 Mac `0.4.17-macos-preview.34` 双端同步发布：** Windows 与 Mac 全面功能对齐！双端同步带来**大厂级极速更新**（后台静默预下载、6 路并发 HTTP Range 下载加速、Windows 通用文件级差量 + NTFS 硬链接 0.3 秒无感重启、Mac APFS 零拷贝克隆 + 免重复扫描原子切换）、**「插件互通」**（WorkBuddy 国内插件一键同步 Codex / Antigravity / Claude Code 并保留原版 Logo）、**双路重置监控（Codex + Gemini）与顶栏/置顶预告倒计时**，以及**新版 DeepSeek 官方/社区版 `v3/v4` 会话兼容**。Windows 安装包维持 `82 MB` 瘦身版与无白边圆角弹窗；Mac 双架构（Apple Silicon `arm64` + Intel `x86_64`）已全部通过真实云端 Mac 10 项运行时审计。
 
 把好用的 AI 小工具放在一起。打开一个窗口，点一下就能用。
 
@@ -9,7 +9,7 @@
 | **完整对话迁移** | 把旧消息复制到另一个支持的软件，原记录保留。 |
 | **智能搬家** | 完整旧记录保存在本机，搬到 Copilot 后按需查找，适合继续长对话。 |
 | **续跑与重置** | Codex 额度恢复后接着做；同时追踪 Codex（Tibo）与 Gemini（Varun Mohan）的重置消息，以中文、北京时间、双端日历和弹框提醒你。 |
-| **插件互通** | 自动扫描 WorkBuddy 已装的国内生态插件（钉钉、飞书、腾讯会议、腾讯文档、邮件助手、北大法宝、QQ 邮箱等），一键同步到 Codex / Antigravity / Claude Code 并保留原版插件 Logo（当前于 Windows 0.4.17 发布；Mac 预览版仍为 `0.4.5-macos-preview.33`）。 |
+| **插件互通** | 自动扫描 WorkBuddy 已装的国内生态插件（钉钉、飞书、腾讯会议、腾讯文档、邮件助手、北大法宝、QQ 邮箱等），一键同步到 Codex / Antigravity / Claude Code 并保留原版插件 Logo（Windows `0.4.17` 与 Mac `0.4.17-macos-preview.34` 均已支持）。 |
 
 Windows 和 Mac 都内置所需运行组件，不用另装 Python、Node 或独立后台。Mac 当前为预览版，具体支持与验证范围见下文。
 
@@ -26,7 +26,7 @@ Windows 和 Mac 都内置所需运行组件，不用另装 Python、Node 或独�
 
 ### Mac 版
 
-**[⬇ Mac 预览版下载（0.4.5-preview.33 · 对话可搬到 DeepSeek）](https://github.com/feifeigong/ai-first-tools/releases/tag/v0.4.5-macos-preview.33)**
+**[⬇ Mac 版下载（0.4.17-macos-preview.34 · 全面对齐 Windows 功能）](https://github.com/feifeigong/ai-first-tools/releases/tag/v0.4.17-macos-preview.34)**
 
 苹果 M 系列选 `macos-arm64.dmg`，Intel Mac 选 `macos-x86_64.dmg`。打开 DMG，拖到「应用程序」，之后直接打开，不需要源码或开发环境。
 
@@ -95,7 +95,7 @@ Windows 和 Mac 都内置所需运行组件，不用另装 Python、Node 或独�
 
 ## 插件互通怎么用
 
-> 当前「插件互通」随 **Windows 0.4.17** 发布（支持的国内插件包括钉钉、飞书、腾讯会议、腾讯文档、邮件助手、北大法宝、QQ 邮箱等，同步到 Antigravity 时自动保留 WorkBuddy 原版 Logo）；Mac 预览版仍停留在 `0.4.5-macos-preview.33`。
+> 「插件互通」已在 **Windows `0.4.17`** 与 **Mac `0.4.17-macos-preview.34`** 双端全面上线（支持的国内插件包括钉钉、飞书、腾讯会议、腾讯文档、邮件助手、北大法宝、QQ 邮箱等，同步到 Antigravity 时自动保留 WorkBuddy 原版 Logo）。
 
 打开工具箱顶部 **「插件互通」**，不需要敲任何命令：
 

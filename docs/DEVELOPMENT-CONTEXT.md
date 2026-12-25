@@ -1,5 +1,19 @@
 # 完整开发背景、产品决策与架构
 
+## 2026-12-25：Mac 0.4.17-macos-preview.34 发布（全面对齐 Windows 0.4.17 功能与极速更新）
+
+在 Windows `0.4.17` 发布后紧接着完成 Mac 端全功能对齐，并通过 GitHub Actions 双架构真实 Mac（`macos-15` arm64 + `macos-15-intel` x86_64）325+ 项单测与 10 项真机 Cocoa `.app` 运行时审计一次全绿：
+
+- **Mac 大厂级极速更新（`macos/updater.py`、`macos/entry.py`、`macos/ui/workspace.js`）**：
+  - `download()` 支持 6 路并发 HTTP Range 下载（4 MB 分片）与实时 `MB/s` 速率上报（不支持 Range 时自动回退单流）；
+  - `stage_bundle()` 在 APFS 同卷采用 `cp -cR` 零拷贝克隆替代 250 MB 拷贝，`fingerprint()` 改为多线程并行哈希（保持字节级完全一致的确定性摘要），`replace_bundle()` 在 `preflight` 已校验时跳过重启前重复全盘扫描，轮询间隔由 250 ms 收紧至 30 ms；
+  - `MacApi.check_update()` 在正式冻结版自动启动后台静默预准备并持久化缓存指针，就绪后顶栏胶囊自动切换为 **「↻ 重启更新」**，提前点击则无缝接管进度与速率。
+- **Mac 双路重置监控与预告倒计时（`macos/ResetBridge/Program.cs`、`macos/reset_notices.py`、`macos/ui/auto-resume.html`、`macos/ui/reset-notices.js/.css`）**：
+  - `ResetBridge` 输出 `activeForecasts`，`open_post` 安全校验并放行已缓存的 Codex（Tibo）与 Gemini（Varun Mohan / GeminiReset）原帖链接；前端补齐顶栏预告胶囊、页面置顶预告倒计时横幅与双渠道卡片/筛选标签。
+- **Mac「插件互通」（`macos/plugin_sync.py`、`macos/ui/plugin-sync.html/.js/.css`、`dialog-mover/test_macos_plugin_sync.py`）**：
+  - 完整移植 WorkBuddy 插件发现（兼容 `darwin` `cli.json`）、Codex / Antigravity / Claude Code 三端同步（Antigravity 保留 WorkBuddy 原版 Logo 并自动截断 >23 KB `SKILL.md`）、备份还原、BYO 凭证（含北大法宝 1 年 Token 自动提取与热重载桥接）及 `/usr/bin/open` 网页授权唤起；已接入 Cocoa `smoke_check` 与 CI 回归套件。
+- **DeepSeek v3/v4 兼容与历史 CI 修复**：共用 `dialog-mover/core/dsh.py` 随本版 Mac DMG 同步发布；修正 `dialog-mover/test_memory.py` 一处过时的 Copilot 打开断言。
+
 ## 2026-12-25：Windows 0.4.17 发布（大厂级静默预下载、通用 ZIP Range 差量更新与 1 秒无感重启）
 
 面向 Windows 端发布 `0.4.17`，彻底消除软件内更新需点击等待下载、子工具一改动就回退重下 82 MB 固实安装包以及反复全盘校验/复制/弹进度窗（“刷刷刷”耗时数十秒）的体验瓶颈：
